@@ -7,6 +7,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 function replyFor(body) {
   const sys = (body.system || []).map((b) => b.text).join("");
   const tag = (sys.match(/\[stage:([a-z-]+)\]/) || [])[1];
+  // MOCK_PROSE=1: the first planning reply is prose with no JSON (seen on the live site), to test the retry.
+  if (process.env.MOCK_PROSE && tag === "plan" && !globalThis.__mockProsed) { globalThis.__mockProsed = true; return "I'll plan the slides for this narration now. Here's my approach for each scene."; }
   // PLAN_FIXTURE=product.json makes the plan/fix/revise stages return that spec instead.
   if (process.env.PLAN_FIXTURE && ["plan", "fix", "revise"].includes(tag)) return fs.readFileSync(path.join(here, "fixtures", process.env.PLAN_FIXTURE), "utf8");
   const fixture = path.join(here, "fixtures", `${tag}.txt`);

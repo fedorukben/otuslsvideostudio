@@ -1,5 +1,5 @@
 // Runs the pipeline stages for one video. UI-agnostic: reports through `ui` callbacks.
-import { api, claude, modelName, stageName } from "../api.js";
+import { api, claude, modelName, stageName, aiName } from "../api.js";
 import { getFile, putFile } from "../idb.js";
 import { decodeFile, toMono16k, speechChunks, slice } from "./audio.js";
 import { loadASR, transcribeRemote, chunksFromWords, buildKeyterms } from "./asr.js";
@@ -109,16 +109,42 @@ async function mathPass(job, spoken, ui, size = 15) {
   return got;
 }
 
+
+// Asks for a JSON reply and gets one: if a reply is cut off it's asked again with more room; if it isn't JSON
+// (prose, an empty reply, a refusal), it's asked once more for the JSON alone. If that fails too, the error
+// says how the reply ended and how it began, so the cause can be seen.
+async function askJSON(job, stage, request, ui, label) {
+  let r = await claude(job.id, stage, request, { onStatus: status(ui, label) });
+  let spec = tryJSON(r);
+  if (spec) return spec;
+  ui.step?.(`${label}: the reply ${r.stopReason === "max_tokens" ? "was cut off" : "wasn't in the expected format"}; asking again (${stageName(stage)})`);
+  const retry = r.stopReason === "max_tokens"
+    ? { ...request, max_tokens: Math.min(64000, request.max_tokens * 2) }
+    : { ...request, messages: [...request.messages,
+        ...(String(r.text || "").trim() ? [{ role: "assistant", content: String(r.text).slice(0, 20000) }] : []),
+        { role: "user", content: "That reply wasn't the JSON object asked for. Reply again with only the complete JSON object: start with { and end with }, with no other text." }] };
+  const first = r;
+  r = await claude(job.id, stage, retry, { onStatus: status(ui, label) });
+  spec = tryJSON(r);
+  if (spec) return spec;
+  const peek = (x) => (String(x.text || "").trim() ? `began: "${String(x.text).trim().slice(0, 160)}"` : "was empty");
+  throw new Error(`${label}: ${aiName()}'s reply wasn't usable JSON, twice. First reply ended with "${first.stopReason || "?"}" and ${peek(first)}. `
+    + `Second reply ended with "${r.stopReason || "?"}" and ${peek(r)}. Try again; if it keeps happening, send this message to the site admin.`);
+}
+function tryJSON(r) {
+  if (r.stopReason === "max_tokens") return null;
+  try { return P.parseJSON(r.text); } catch { return null; }
+}
+
 // ---------- Stage 2: plan slides + automatic fixes ----------
 export async function plan(job, ui) {
   await save(job, { status: "planning" });
   await Promise.all([loadFonts(), loadMathJax(), loadLogo()]);
   ui.step(`Planning the slides (${stageName("plan")}) — this usually takes 1–3 minutes`);
-  const r = await claude(job.id, "plan", {
+  let spec = await askJSON(job, "plan", {
     system: P.PLAN, max_tokens: job.state.advancedMode === "off" ? 16000 : 24000,
     messages: [{ role: "user", content: P.planMessage(job, job.state.chunks) }],
-  }, { onStatus: status(ui, "Slide planning") });
-  let spec = P.parseJSON(r.text);
+  }, ui, "Slide planning");
   spec = await fixLoop(job, spec, ui);
   await save(job, { status: "review-slides", state: { spec } });
   return spec;
@@ -132,11 +158,11 @@ export async function fixLoop(job, spec, ui, rounds = 3) {
     if (!errors.length) return spec;
     if (round === rounds) { ui.warn?.(`Some problems remain after ${rounds} fix rounds:\n• ${errors.join("\n• ")}`); return spec; }
     ui.step(`Fixing ${errors.length} problem${errors.length > 1 ? "s" : ""} (${stageName("fix")})`);
-    const r = await claude(job.id, "fix", {
+    const fixed = await askJSON(job, "fix", {
       system: P.FIX, max_tokens: 24000,
       messages: [{ role: "user", content: `Problems:\n- ${errors.join("\n- ")}\n\nTranscript chunks:\n${chunkList(job)}\n\nSpec:\n${JSON.stringify(spec)}` }],
-    }, { onStatus: status(ui, "Fixing slides") });
-    spec = { ...P.parseJSON(r.text), stream: job.stream };
+    }, ui, "Fixing slides");
+    spec = { ...fixed, stream: job.stream };
   }
   return spec;
 }
@@ -147,11 +173,10 @@ export async function revise(job, comments, ui) {
   ui.step(`Applying your comments (${stageName("revise")})`);
   const text = Object.entries(comments.scenes || {}).filter(([, v]) => v.trim()).map(([k, v]) => `Scene ${Number(k) + 1}: ${v}`).join("\n")
     + (comments.general?.trim() ? `\nGeneral: ${comments.general}` : "");
-  const r = await claude(job.id, "revise", {
+  let spec = await askJSON(job, "revise", {
     system: P.REVISE, max_tokens: 24000,
     messages: [{ role: "user", content: `ADVANCED SCENES: ${P.advancedRule(job)}\n\nComments:\n${text}\n\nTranscript chunks:\n${chunkList(job)}\n\nCurrent spec:\n${JSON.stringify(job.state.spec)}` }],
-  }, { onStatus: status(ui, "Revising") });
-  let spec = P.parseJSON(r.text);
+  }, ui, "Revising");
   spec = await fixLoop(job, spec, ui);
   await save(job, { state: { spec, lastComments: comments } });
   return spec;
