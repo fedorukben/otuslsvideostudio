@@ -2,8 +2,9 @@
 // The browser uploads the recording in small parts (Netlify limits request size),
 // then a background function sends it to AssemblyAI and records the cost.
 import {
-  reqStore, jobsStore, json, bad, body, requireUser, getSettings, checkSpend, newId, nowIso, internalToken, activeKey, approvalBlock,
+  reqStore, jobsStore, json, bad, badErr, body, requireUser, getSettings, checkSpend, newId, nowIso, internalToken, activeKey, approvalBlock,
 } from "../lib/lib.mjs";
+import { keyBlockResponse } from "../lib/keys.mjs";
 import { partsStore, runTranscription } from "../lib/transcribe-run.mjs";
 
 const MAX_PARTS = 80;          // 80 × 3 MB = 240 MB
@@ -22,6 +23,8 @@ export default async (req) => {
       if (blocked) return bad(blocked, 403);
       const s = await getSettings();
       if (!activeKey(s, "assemblyai")) return bad("No AssemblyAI key has been set up. Ask an admin to add one.", 503);
+      const keyBlock = keyBlockResponse(s, "assemblyai", user);
+      if (keyBlock) return keyBlock;
       const capMsg = await checkSpend(user);
       if (capMsg) return bad(capMsg, 429);
       const parts = Number(b.parts);
@@ -78,7 +81,7 @@ export default async (req) => {
     return bad("Not found", 404);
   } catch (e) {
     console.error(e);
-    return bad(e.message || "Server error", 500);
+    return badErr(e);
   }
 };
 

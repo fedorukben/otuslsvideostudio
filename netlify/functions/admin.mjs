@@ -1,9 +1,10 @@
 // /api/admin/* — users, API keys, settings, metering. Admin role only.
 import {
-  users, json, bad, body, requireUser, publicUser, emailKey, hashPassword, validPassword, nowIso,
-  getSettings, saveSettings, encrypt, newId, usageForMonth, jobsForMonth, monthOf, PROVIDERS, jobsStore, costModel, estimateVideoCost,
+  users, json, bad, badErr, body, requireUser, publicUser, emailKey, hashPassword, validPassword, nowIso,
+  getSettings, saveSettings, encrypt, decrypt, newId, usageForMonth, jobsForMonth, monthOf, PROVIDERS, jobsStore, costModel, estimateVideoCost,
 } from "../lib/lib.mjs";
 import { deleteVoice } from "../lib/voice.mjs";
+import { testKey, keyMessage, PROVIDER_NAMES } from "../lib/keys.mjs";
 
 export default async (req) => {
   const { user: admin, error } = await requireUser(req, "admin");
@@ -74,12 +75,30 @@ export default async (req) => {
         if (provider === "anthropic" && !key.startsWith("sk-ant-")) return bad("That doesn't look like an Anthropic API key (it should start with sk-ant-)");
         if (provider === "assemblyai" && !/^[A-Za-z0-9_-]{20,}$/.test(key)) return bad("That doesn't look like an AssemblyAI API key");
         if (provider === "elevenlabs" && !/^[A-Za-z0-9_-]{20,}$/.test(key)) return bad("That doesn't look like an ElevenLabs API key");
-        const k = { id: newId(), provider, label: b.label || { assemblyai: "AssemblyAI key", elevenlabs: "ElevenLabs key" }[provider] || "Anthropic key",
-          last4: key.slice(-4), enc: encrypt(key), active: !s.keys.some((x) => x.provider === provider && x.active),
-          addedAt: nowIso(), addedBy: admin.email };
+        if (provider === "gemini" && !/^[A-Za-z0-9_.-]{30,}$/.test(key)) return bad("That doesn't look like a Gemini API key (from Google AI Studio, usually starting with AIza)");
+        // Check it with the service first, so a mistyped or expired key is caught now rather than mid-video.
+        const t = await testKey(provider, key);
+        if (t.ok === false) return bad(`${PROVIDER_NAMES[provider]} rejected that key: it ${t.reason === "expired" ? "has expired" : t.reason === "permissions" ? "is missing a permission" : "isn't valid"}. Check it and try again.`);
+        // A new key takes over if there's no active key, or the active one has stopped working.
+        const current = s.keys.find((x) => x.provider === provider && x.active);
+        const takeOver = !current || !!current.problem;
+        if (takeOver) s.keys.forEach((x) => { if (x.provider === provider) x.active = false; });
+        const k = { id: newId(), provider, label: b.label || { assemblyai: "AssemblyAI key", elevenlabs: "ElevenLabs key", gemini: "Gemini key" }[provider] || "Anthropic key",
+          last4: key.slice(-4), enc: encrypt(key), active: takeOver,
+          addedAt: nowIso(), addedBy: admin.email, ...(t.ok ? { checkedAt: nowIso() } : {}) };
         s.keys.push(k);
         await saveSettings(s);
-        return json({ ok: true });
+        return json({ ok: true, verified: t.ok === true, note: t.ok === null ? "The key was saved, but the service couldn't be reached to check it." : null });
+      }
+      if (req.method === "POST" && id && url.pathname.endsWith("/test")) {
+        const target = s.keys.find((k) => k.id === id);
+        if (!target) return bad("No such key", 404);
+        const t = await testKey(target.provider, decrypt(target.enc));
+        if (t.ok === true) { delete target.problem; target.checkedAt = nowIso(); }
+        if (t.ok === false) target.problem = { reason: t.reason, at: nowIso(), detail: t.detail };
+        await saveSettings(s);
+        return json({ ok: t.ok, reason: t.reason || null, models: t.models || null,
+          message: t.ok === true ? "The key works." : t.ok === false ? keyMessage(target.provider, t.reason, true) : `Couldn't reach ${PROVIDER_NAMES[target.provider]} to check it (${t.detail || "unknown error"}).` });
       }
       if (req.method === "PATCH" && id) {
         const b = await body(req);
@@ -168,7 +187,10 @@ export default async (req) => {
           if (t == null || t < 0) return bad("Approval threshold must be a dollar amount");
           s.approvalThresholdUsd = t;
         }
-        if (b.stageModels && typeof b.stageModels === "object") s.stageModels = { ...s.stageModels, ...b.stageModels };
+        const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, v.trim()]));
+        if (b.stageModels && typeof b.stageModels === "object") s.stageModels = { ...s.stageModels, ...filled(b.stageModels) };
+        if (b.geminiStageModels && typeof b.geminiStageModels === "object") s.geminiStageModels = { ...s.geminiStageModels, ...filled(b.geminiStageModels) };
+        if (["anthropic", "gemini"].includes(b.aiProvider)) s.aiProvider = b.aiProvider;
         if (b.prices && typeof b.prices === "object") {
           for (const [m, p] of Object.entries(b.prices)) {
             if (!p || typeof p.input !== "number" || typeof p.output !== "number") return bad(`Prices for ${m} need numeric input and output`);
@@ -225,7 +247,7 @@ export default async (req) => {
     return bad("Not found", 404);
   } catch (e) {
     console.error(e);
-    return bad(e.message || "Server error", 500);
+    return badErr(e);
   }
 };
 

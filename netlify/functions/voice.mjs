@@ -8,7 +8,7 @@
 //   POST /api/voice/delete         {}       → removes the voice at ElevenLabs and here
 //   POST /api/voice/speak          { text, previousText?, nextText?, seed?, jobId? } → one take (base64 audio)
 import {
-  reqStore, jobsStore, json, bad, body, requireUser, getSettings, checkSpend, newId, nowIso, internalToken, activeKey, approvalBlock, emailKey,
+  reqStore, jobsStore, json, bad, badErr, body, requireUser, getSettings, checkSpend, newId, nowIso, internalToken, activeKey, approvalBlock, emailKey,
 } from "../lib/lib.mjs";
 import { voices, samplePartsStore, publicVoice, runClone, deleteVoice, speak, DEFAULT_VOICE_SETTINGS } from "../lib/voice.mjs";
 
@@ -149,7 +149,7 @@ export default async (req) => {
     return bad("Not found", 404);
   } catch (e) {
     console.error(e);
-    return bad(e.message || "Server error", 500);
+    return badErr(e);
   }
 };
 

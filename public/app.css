@@ -189,3 +189,8 @@ label.switch.big { margin-top: 0; }
 .light.on i { background: var(--tan); box-shadow: 0 0 0 2px rgba(231, 93, 42, .18), 0 0 6px rgba(231, 93, 42, .7); }
 @media (prefers-reduced-motion: no-preference) { .light.on i { animation: lightpulse 1.4s ease-in-out infinite; } }
 @keyframes lightpulse { 50% { box-shadow: 0 0 0 3px rgba(231, 93, 42, .12), 0 0 9px rgba(231, 93, 42, .9); } }
+
+/* API key problem pop-up */
+dialog.keyalert { max-width: 560px; border: 0; border-top: 8px solid var(--bad); padding: 24px 28px; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+dialog.keyalert::backdrop { background: rgba(0, 20, 50, .45); }
+dialog.keyalert h2 { margin-top: 4px; }

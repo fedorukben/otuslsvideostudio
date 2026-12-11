@@ -1,5 +1,5 @@
 // SLS Video Studio — single-page app (no build step).
-import { api, costListeners, callListeners, emitCall } from "./api.js";
+import { api, costListeners, callListeners, emitCall, ai, setAi, modelName, stageName, aiName } from "./api.js";
 import { putFile, getFile, delFile } from "./idb.js";
 // The pipeline (and its large libraries) loads only when a video needs it,
 // so sign-in and admin pages work even if a library fails to load.
@@ -39,7 +39,34 @@ function audioDuration(file) {
   });
 }
 function form(el) { return Object.fromEntries(new FormData(el).entries()); }
-function showErr(where, e) { where.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; }
+function showErr(where, e) {
+  where.innerHTML = `<div class="err">${esc(e.message || e)}</div>`;
+  if (e?.code === "key_invalid") keyAlert(e);
+}
+
+// ---------------- API key problems ----------------
+// When a service rejects the site's key (invalid, expired or missing permissions), tell the person plainly
+// in a pop-up: admins are pointed to API keys, everyone else is asked to contact their manager.
+const KEY_SERVICES = { anthropic: "Claude (Anthropic)", gemini: "Gemini (Google)", assemblyai: "AssemblyAI", elevenlabs: "ElevenLabs" };
+let keyAlertOpen = false;
+function keyAlert(e) {
+  if (keyAlertOpen) return;
+  keyAlertOpen = true;
+  const isAdmin = me?.role === "admin";
+  const d = document.createElement("dialog");
+  d.className = "keyalert";
+  d.innerHTML = `<div class="eyebrow">API key problem</div>
+    <h2>${esc(KEY_SERVICES[e.provider] || "A service")} can't be used right now</h2>
+    <p>${esc(e.message)}</p>
+    ${isAdmin ? "" : `<p><b>What to do:</b> contact your manager and tell them the ${esc(KEY_SERVICES[e.provider] || "")} API key for the SLS Video Studio needs replacing. Your video is saved, so you can pick up where you left off once it's fixed.</p>`}
+    <div class="actions">${isAdmin ? `<a class="btn" href="#/admin/keys">Go to API keys</a>` : ""}<button class="${isAdmin ? "secondary" : ""}" data-close>OK</button></div>`;
+  document.body.append(d);
+  const close = () => { d.close(); d.remove(); keyAlertOpen = false; };
+  d.querySelector("[data-close]").onclick = close;
+  d.querySelector("a.btn")?.addEventListener("click", close);
+  d.addEventListener("cancel", close);
+  d.showModal();
+}
 
 // ---------------- self-check ----------------
 // If the deploy left out public/vendor/, Netlify answers with an HTML page instead of the file.
@@ -144,7 +171,8 @@ function passwordView(forced) {
 // ---------------- videos ----------------
 async function videosView() {
   $app.innerHTML = `<div class="eyebrow">Student Learning Support</div><h1>My videos</h1><div id="list">${loading("Loading your videos")}</div>`;
-  const { jobs, asrModel: m, showCost: sc, asrProvider: ap } = await api("GET", "/api/jobs");
+  const { jobs, asrModel: m, showCost: sc, asrProvider: ap, aiProvider, aiModels } = await api("GET", "/api/jobs");
+  setAi(aiProvider, aiModels);
   asrModel = m || asrModel;
   asrProvider = ap || asrProvider;
   showCost = sc !== false;
@@ -175,7 +203,7 @@ function newView() {
     <label>Notes for the slide planner <span class="muted">(optional)</span><textarea name="notes" rows="3" placeholder="e.g. Use the domino picture in the mental-model scene"></textarea></label>
     <label class="switch"><input type="checkbox" name="enhance" checked><span>Enhance audio <span class="muted">(recommended: lowers background noise and hum, evens out the volume and adds clarity; you can compare and change this later)</span></span></label>
     <div id="advbox">
-      <label>Advanced animated scenes <span class="muted">(Claude writes custom animation code for a scene; costs a little more)</span></label>
+      <label>Advanced animated scenes <span class="muted">(<span class="ainame">${esc(aiName())}</span> writes custom animation code for a scene; costs a little more)</span></label>
       <select name="advancedMode">
         <option value="auto">Let the planner decide (only where diagrams can't show it)</option>
         <option value="requested">I'll describe the scenes I want animated</option>
@@ -189,12 +217,14 @@ function newView() {
   </form>`;
   const advSel = document.querySelector('select[name="advancedMode"]');
   advSel.onchange = () => { document.getElementById("advnoteslbl").style.display = advSel.value === "off" ? "none" : ""; };
-  api("GET", "/api/jobs").then(({ asrProvider: ap, allowAdvanced }) => {
+  api("GET", "/api/jobs").then(({ asrProvider: ap, allowAdvanced, aiProvider, aiModels }) => {
+    setAi(aiProvider, aiModels);
+    document.querySelectorAll(".ainame").forEach((el) => (el.textContent = aiName()));
     if (allowAdvanced === false) document.getElementById("advbox").remove();
     asrProvider = ap || asrProvider;
     document.getElementById("privacy").textContent += asrProvider === "assemblyai"
-      ? " Your audio is sent to AssemblyAI for transcription and deleted there afterwards; only text goes to Claude."
-      : " Your audio stays on this computer; only the transcript text goes to Claude.";
+      ? ` Your audio is sent to AssemblyAI for transcription and deleted there afterwards; only text goes to ${aiName()}.`
+      : ` Your audio stays on this computer; only the transcript text goes to ${aiName()}.`;
   }).catch(() => {});
   document.getElementById("f").onsubmit = async (ev) => {
     ev.preventDefault();
@@ -242,6 +272,7 @@ function startStage(job, stage, extra) {
       running.delete(job.id);
       job._error = e.message || String(e);
       job._warnings = r.warnings;
+      if (e.code === "key_invalid") keyAlert(e);
       const back = { analyse: "new", plan: "review-transcript", revise: "review-slides", render: "review-slides" }[stage];
       try { await api("PATCH", `/api/jobs/${job.id}`, { status: back }); job.status = back; } catch {}
       refreshIfOpen(job.id);
@@ -252,15 +283,18 @@ const openJobId = () => ((location.hash.match(/^#\/job\/([^/]+)/) || [])[1]);
 function refreshIfOpen(id) { if (openJobId() === id) jobView(id, true); }
 // ---------- Model indicator lights ----------
 // A small row of labels; each one's light turns orange while that service is working.
-const LIGHTS = ["HAIKU", "SONNET", "OPUS", "ASSEMBLYAI", "ELEVENLABS"];
+// The AI lights follow Settings → AI provider: Claude's Haiku/Sonnet/Opus or Gemini's Hydrogen/Neon/Carbon.
+const AI_LIGHTS = { anthropic: ["HAIKU", "SONNET", "OPUS"], gemini: ["HYDROGEN", "NEON", "CARBON"] };
+const lightList = () => [...(AI_LIGHTS[ai.provider] || AI_LIGHTS.anthropic), "ASSEMBLYAI", "ELEVENLABS"];
 const active = new Map(); // light -> number of calls running
 const lightOf = (ev) => {
   const m = String(ev.model || ""), st = ev.stage;
   if (st === "transcribe") return "ASSEMBLYAI";
   if (st === "voice" || /elevenlabs/i.test(m)) return "ELEVENLABS";
-  return /haiku/i.test(m) ? "HAIKU" : /sonnet/i.test(m) ? "SONNET" : /opus/i.test(m) ? "OPUS" : null;
+  const name = modelName(m).toUpperCase();
+  return lightList().includes(name) ? name : null;
 };
-const lightsHtml = () => `<span class="lights" aria-label="Services in use">${LIGHTS.map((l) =>
+const lightsHtml = () => `<span class="lights" aria-label="Services in use">${lightList().map((l) =>
   `<span class="light ${active.get(l) ? "on" : ""}" data-light="${l}" title="${l}${active.get(l) ? " is working" : ""}"><i></i>${l}</span>`).join("")}</span>`;
 function paintLights() {
   document.querySelectorAll(".light[data-light]").forEach((el) => {
@@ -368,7 +402,7 @@ setInterval(() => {
   const v = document.getElementById("rcostv");
   if (v) v.textContent = (r.pending ? "≈ " : "") + money4(r.shown);
   const note = document.getElementById("rcostnote");
-  if (note) note.textContent = r.pending ? `(estimate while ${r.pending.stage === "transcribe" ? "AssemblyAI" : "Claude"} works; exact when it finishes)`
+  if (note) note.textContent = r.pending ? `(estimate while ${r.pending.stage === "transcribe" ? "AssemblyAI" : aiName()} works; exact when it finishes)`
     : r.stageCost ? `(+${money(r.stageCost)} this stage)` : "";
   const jc = document.getElementById("jobcost"); if (jc) jc.textContent = money4(r.shown);
 }, 100);
@@ -378,7 +412,8 @@ const FLOW = [["analysing", "Transcribe"], ["review-transcript", "Check transcri
   ["review-slides", "Review slides"], ["rendering", "Render"], ["done", "Download"]];
 async function jobView(id, keepScroll) {
   const y = window.scrollY;
-  const { job, showCost: sc, asrProvider: ap, asrModel: am } = await api("GET", `/api/jobs/${id}`).catch((e) => ({ job: null, e }));
+  const { job, showCost: sc, asrProvider: ap, asrModel: am, aiProvider, aiModels } = await api("GET", `/api/jobs/${id}`).catch((e) => ({ job: null, e }));
+  setAi(aiProvider, aiModels);
   if (sc !== undefined) showCost = sc;
   if (ap) asrProvider = ap;
   if (am) asrModel = am;
@@ -392,7 +427,7 @@ async function jobView(id, keepScroll) {
   const hasAudio = !!(await getFile(`audio:${id}`));
   $app.innerHTML = `<div class="eyebrow">${esc(subjectOf(job.stream).name)} · ${esc(job.eyebrow || "")}</div>
     <h1>${esc(job.title)}</h1>
-    <p class="muted small">${statusTag(job.status)} &nbsp; Created ${when(job.createdAt)}${showCost ? ` · Claude cost so far <b id="jobcost">${money(r ? r.cost : job.costUsd)}</b> (<span id="jobcalls">${r ? r.calls : job.calls || 0}</span> calls)` : ""}${job.approval?.required && job.approval.status === "approved" && job.approval.limitUsd != null ? ` · Approved budget <b>${money(job.approval.limitUsd)}</b>` : ""}</p>
+    <p class="muted small">${statusTag(job.status)} &nbsp; Created ${when(job.createdAt)}${showCost ? ` · AI cost so far <b id="jobcost">${money(r ? r.cost : job.costUsd)}</b> (<span id="jobcalls">${r ? r.calls : job.calls || 0}</span> calls)` : ""}${job.approval?.required && job.approval.status === "approved" && job.approval.limitUsd != null ? ` · Approved budget <b>${money(job.approval.limitUsd)}</b>` : ""}</p>
     <div class="steps">${FLOW.map(([s, l], i) => `<div class="${i < nowIdx || job.status === "done" ? "done" : i === nowIdx ? "now" : ""}">${i + 1}. ${l}</div>`).join("")}</div>
     ${job._error ? `<div class="err"><b>Something went wrong:</b> ${esc(job._error)}</div>` : ""}
     ${(job._warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("")}
@@ -472,7 +507,7 @@ async function transcriptReview(job, st) {
     <div id="cleanbox"></div><div id="patchbox"></div>
     <div id="m"></div>
     <div class="actions"><button id="approve">Approve and plan slides</button><button class="secondary" id="save">Save changes</button>
-      <span class="muted small">Planning uses Opus and usually costs $0.30–$0.60.</span></div>`;
+      <span class="muted small">Planning uses ${esc(stageName("plan"))} and usually costs $0.30–$0.60.</span></div>`;
   await loadMathJax();
   const typeset = async (i) => {
     const p = st.querySelector(`[data-p="${i}"]`);
@@ -672,7 +707,7 @@ async function usageView() {
       <div class="stat"><div class="k">Spent this month</div><div class="v">${money(u.totalUsd)}</div>
         ${u.capUsd != null ? `<div class="meter ${pct > 80 ? "hot" : ""}"><div style="width:${pct}%"></div></div><div class="small muted">${pct.toFixed(0)}% of ${money(u.capUsd)} cap</div>` : `<div class="small muted">No cap set</div>`}</div>
       <div class="stat"><div class="k">Videos started</div><div class="v">${u.videos}</div></div>
-      <div class="stat"><div class="k">Claude calls</div><div class="v">${u.calls}</div></div>
+      <div class="stat"><div class="k">AI calls</div><div class="v">${u.calls}</div></div>
       <div class="stat"><div class="k">Average per video</div><div class="v">${u.byJob.length ? money(u.totalUsd / u.byJob.length) : "—"}</div></div>
     </div>
     <h2>Cost estimates</h2>
@@ -758,38 +793,60 @@ async function usersView() {
 async function keysView() {
   $app.innerHTML = `<div class="eyebrow">Admin</div><h1>API keys</h1><div id="k">${loading("Loading keys")}</div>`;
   const { keys } = await api("GET", "/api/admin/keys");
-  const NAMES = { anthropic: "Anthropic (Claude)", assemblyai: "AssemblyAI (transcription)", elevenlabs: "ElevenLabs (voice patching)" };
+  const NAMES = { anthropic: "Anthropic (Claude)", gemini: "Google Gemini", assemblyai: "AssemblyAI (transcription)", elevenlabs: "ElevenLabs (voice patching)" };
+  const PROBLEM = { expired: "Expired", permissions: "Missing permission", invalid: "Invalid" };
+  const broken = keys.filter((k) => k.active && k.problem);
   const table = (provider) => {
     const mine = keys.filter((k) => (k.provider || "anthropic") === provider);
     return `<h2>${NAMES[provider]}</h2>
     <table><thead><tr><th>Label</th><th>Key</th><th>Added</th><th>Status</th><th></th></tr></thead><tbody>
     ${mine.map((k) => `<tr data-id="${esc(k.id)}"><td>${esc(k.label)}</td><td class="mono">${provider === "anthropic" ? "sk-ant-" : ""}…${esc(k.last4)}</td>
       <td class="small">${when(k.addedAt)}<br>${esc(k.addedBy)}</td>
-      <td>${k.active ? '<span class="status done">Active</span>' : `<button class="secondary" data-act="use">Make active</button>`}</td>
-      <td><button class="link" data-act="del">Remove</button></td></tr>`).join("") ||
-      `<tr><td colspan="5" class="muted">${provider === "anthropic" ? "No key yet. Nobody can make videos until you add one."
+      <td>${k.problem ? `<span class="status failed" title="${esc(k.problem.detail || "")}">${PROBLEM[k.problem.reason] || "Not working"}</span>${k.active ? '<br><span class="small muted">still active</span>' : ""}`
+        : k.active ? '<span class="status done">Active</span>' : ""}
+        ${!k.active ? `<button class="secondary" data-act="use">Make active</button>` : ""}</td>
+      <td><button class="link" data-act="test">Test</button> · <button class="link" data-act="del">Remove</button></td></tr>`).join("") ||
+      `<tr><td colspan="5" class="muted">${provider === "anthropic" ? "No key yet. Needed when Settings → AI provider is Claude."
+        : provider === "gemini" ? "No key yet. Needed when Settings → AI provider is Gemini. Create one in Google AI Studio on a paid project (Carbon and Neon aren't on the free tier)."
         : provider === "elevenlabs" ? "No key yet. Needed only for the optional Voice feature. Give the key two permissions: Text to Speech (Access) and Voices (Write); leave the rest off and don't restrict it by IP."
         : "No key yet. Needed only if Settings → Transcription is set to AssemblyAI."}</td></tr>`}</tbody></table>`;
   };
   document.getElementById("k").outerHTML = `
-    <p class="muted">Keys are encrypted on the server and never sent to anyone's browser. Every call uses the active key for its service and is metered on the Usage page.</p>
-    ${table("anthropic")}${table("assemblyai")}${table("elevenlabs")}
+    <p class="muted">Keys are encrypted on the server and never sent to anyone's browser. Every call uses the active key for its service and is metered on the Usage page. New keys are checked with the service when you add them; <b>Test</b> checks one again.</p>
+    ${broken.map((k) => `<div class="err"><b>The active ${esc(NAMES[k.provider])} key ${k.problem.reason === "expired" ? "has expired" : k.problem.reason === "permissions" ? "is missing a permission" : "isn't valid"}</b> (found ${when(k.problem.at)}). People using it are being asked to contact their manager. Add a new key below (it takes over automatically), or press Test once it's fixed.</div>`).join("")}
+    <div id="t"></div>
+    ${table("anthropic")}${table("gemini")}${table("assemblyai")}${table("elevenlabs")}
     <div id="m"></div>
     <h2>Add a key</h2>
     <form id="add" class="card"><div class="grid g3">
-      <label>Service<select name="provider"><option value="anthropic">Anthropic (Claude)</option><option value="assemblyai">AssemblyAI (transcription)</option><option value="elevenlabs">ElevenLabs (voice patching)</option></select></label>
+      <label>Service<select name="provider"><option value="anthropic">Anthropic (Claude)</option><option value="gemini">Google Gemini</option><option value="assemblyai">AssemblyAI (transcription)</option><option value="elevenlabs">ElevenLabs (voice patching)</option></select></label>
       <label>Label<input name="label" placeholder="TLC budget key" required></label>
-      <label>API key<input name="key" type="password" autocomplete="off" placeholder="sk-ant-…, AssemblyAI or ElevenLabs key" required></label></div>
+      <label>API key<input name="key" type="password" autocomplete="off" placeholder="sk-ant-…, AIza…, AssemblyAI or ElevenLabs key" required></label></div>
       <div class="actions"><button>Add key</button></div></form>`;
   const m = document.getElementById("m");
   $app.querySelectorAll("tr[data-id]").forEach((tr) => {
     const id = tr.dataset.id;
     tr.querySelector('[data-act="use"]')?.addEventListener("click", async () => { await api("PATCH", `/api/admin/keys/${id}`, { active: true }); keysView(); });
+    tr.querySelector('[data-act="test"]').onclick = async (ev) => {
+      ev.target.disabled = true;
+      const t = document.getElementById("t");
+      t.innerHTML = loading("Checking the key");
+      try {
+        const r = await api("POST", `/api/admin/keys/${id}/test`, {});
+        if (r.ok === true) { keysView(); return; }
+        t.innerHTML = `<div class="${r.ok === false ? "err" : "warn"}">${esc(r.message)}</div>`;
+      } catch (e) { showErr(t, e); }
+      ev.target.disabled = false;
+    };
     tr.querySelector('[data-act="del"]').onclick = async () => { if (confirm("Remove this key?")) { await api("DELETE", `/api/admin/keys/${id}`); keysView(); } };
   });
   document.getElementById("add").onsubmit = async (ev) => {
     ev.preventDefault();
-    try { await api("POST", "/api/admin/keys", form(ev.target)); keysView(); } catch (e) { showErr(m, e); }
+    try {
+      const r = await api("POST", "/api/admin/keys", form(ev.target));
+      await keysView();
+      if (r.note) document.getElementById("t").innerHTML = `<div class="warn">${esc(r.note)}</div>`;
+    } catch (e) { showErr(m, e); }
   };
 }
 
@@ -806,9 +863,9 @@ async function settingsView() {
       <label>Default monthly videos per person <span class="muted">(blank = none)</span><input name="defaultUserMonthlyVideoLimit" type="number" min="0" step="1" value="${s.defaultUserMonthlyVideoLimit ?? ""}"></label>
     </div>
     <label class="switch"><input type="checkbox" name="allowAdvanced" ${s.allowAdvanced !== false ? "checked" : ""}>
-      <span>Allow advanced animated scenes <span class="muted">(Claude writes animation code for scenes a diagram can't show; it runs sandboxed in the browser and costs a little more per video)</span></span></label>
+      <span>Allow advanced animated scenes <span class="muted">(the AI writes animation code for scenes a diagram can't show; it runs sandboxed in the browser and costs a little more per video)</span></span></label>
     <label class="switch"><input type="checkbox" name="showCost" ${s.showCost !== false ? "checked" : ""}>
-      <span>Show costs while making videos <span class="muted">(a live $ total as each Claude step finishes, plus the cost on each video. Admins always see costs on the Usage page.)</span></span></label><p class="small muted">When a cap is reached, new Claude calls are blocked until next month or until you raise it. A call already running finishes.</p></div>
+      <span>Show costs while making videos <span class="muted">(a live $ total as each AI step finishes, plus the cost on each video. Admins always see costs on the Usage page.)</span></span></label><p class="small muted">When a cap is reached, new AI calls are blocked until next month or until you raise it. A call already running finishes.</p></div>
     <div class="card"><h3>Approval</h3>
       <p class="small muted">Whether an admin has to approve a video before it can spend anything. The estimate starts at about $0.46 plus $0.04 per minute of narration (plus transcription if AssemblyAI is chosen) and learns from the real cost of each finished video; see Usage → Cost estimates. Admins' own videos are approved automatically.</p>
       <label class="switch"><input type="radio" name="approvalMode" value="none" ${(s.approvalMode || "none") === "none" ? "checked" : ""}><span>No approval needed</span></label>
@@ -816,8 +873,19 @@ async function settingsView() {
         <span>Approval when the estimate is over <input name="approvalThresholdUsd" type="number" min="0" step="0.05" value="${s.approvalThresholdUsd ?? 1}" style="width:100px;display:inline-block;margin:0 6px" aria-label="Approval threshold in dollars"> USD</span></label>
       <label class="switch"><input type="radio" name="approvalMode" value="always" ${s.approvalMode === "always" ? "checked" : ""}><span>Every video needs approval</span></label>
     </div>
-    <div class="card"><h3>Models for each stage</h3><div class="grid g2">
-      ${stages.map(([k, l]) => `<label>${l}<input name="stage:${k}" value="${esc(s.stageModels[k])}"></label>`).join("")}</div>
+    <div class="card"><h3>AI provider</h3>
+      <p class="small muted">Which AI writes the math, plans the slides, fixes them and checks the frames. Switching applies to the next step of every video; steps already done stay as they are. Each needs its own key under <a href="#/admin/keys">API keys</a>.</p>
+      <label class="switch"><input type="radio" name="aiProvider" value="anthropic" ${s.aiProvider !== "gemini" ? "checked" : ""}>
+        <span>Claude (Anthropic) <span class="muted">(Haiku, Sonnet and Opus)</span></span></label>
+      <label class="switch"><input type="radio" name="aiProvider" value="gemini" ${s.aiProvider === "gemini" ? "checked" : ""}>
+        <span>Gemini (Google) <span class="muted">(Hydrogen, Neon and Carbon; Ontario Tech's approved AI tool)</span></span></label>
+      <div id="aiwarn"></div>
+      <div id="models-anthropic"><h4>Claude models for each stage</h4><div class="grid g2">
+        ${stages.map(([k, l]) => `<label>${l}<input name="stage:${k}" value="${esc(s.stageModels[k])}"></label>`).join("")}</div></div>
+      <div id="models-gemini"><h4>Gemini models for each stage</h4><div class="grid g2">
+        ${stages.map(([k, l]) => `<label>${l}<input name="gstage:${k}" list="gemini-models" value="${esc(s.geminiStageModels?.[k] || "")}"></label>`).join("")}</div>
+        <datalist id="gemini-models"><option value="gemini-4-carbon"><option value="gemini-4-neon"><option value="gemini-4-hydrogen"></datalist>
+        <p class="small muted">Carbon is the strongest (slide planning), Neon is balanced (fixes and comments), Hydrogen is the fast one (math pass and frame check).</p></div>
     </div>
     <div class="card"><h3>Transcription</h3>
       <p class="small muted">How narration is turned into text. You can switch at any time; videos already transcribed keep their transcript.</p>
@@ -848,7 +916,7 @@ async function settingsView() {
         <textarea name="voicePrices" class="mono" rows="6">${esc(JSON.stringify(s.voicePrices, null, 2))}</textarea></label>
       </div></div>
     <div class="card"><h3>Prices (USD per million tokens)</h3>
-      <p class="small muted">Used to work out costs from each response's token counts. Update these if Anthropic's prices change. Haiku's "long" prices apply when a prompt is over its threshold.</p>
+      <p class="small muted">Used to work out costs from each response's token counts. Covers both Claude and Gemini models; update these if Anthropic's or Google's prices change. A model's "long" prices apply when a prompt is over its threshold. Gemini output includes thinking tokens.</p>
       <textarea name="prices" class="mono" rows="14">${esc(JSON.stringify(s.prices, null, 2))}</textarea></div>
     <div id="m"></div><div class="actions"><button>Save settings</button></div></form>`;
   // Warn if AssemblyAI is chosen without a key.
@@ -863,6 +931,20 @@ async function settingsView() {
   };
   document.querySelectorAll('input[name="asrProvider"]').forEach((r) => (r.onchange = checkAsrKey));
   checkAsrKey();
+  // Show the chosen AI's models, and warn if it has no working key.
+  const checkAi = async () => {
+    const choice = document.querySelector('input[name="aiProvider"]:checked')?.value || "anthropic";
+    document.getElementById("models-anthropic").style.display = choice === "anthropic" ? "" : "none";
+    document.getElementById("models-gemini").style.display = choice === "gemini" ? "" : "none";
+    const box = document.getElementById("aiwarn");
+    const { keys } = await api("GET", "/api/admin/keys");
+    const k = keys.find((x) => x.provider === choice && x.active);
+    const name = choice === "gemini" ? "Gemini" : "Anthropic (Claude)";
+    box.innerHTML = !k ? `<div class="warn">No ${name} key yet. Add one under <a href="#/admin/keys">API keys</a>, or nobody can make videos.</div>`
+      : k.problem ? `<div class="err">The active ${name} key isn't working. Replace it under <a href="#/admin/keys">API keys</a>.</div>` : "";
+  };
+  document.querySelectorAll('input[name="aiProvider"]').forEach((r) => (r.onchange = checkAi));
+  checkAi();
   document.getElementById("f").onsubmit = async (ev) => {
     ev.preventDefault();
     const f = form(ev.target);
@@ -874,8 +956,12 @@ async function settingsView() {
         approvalMode: f.approvalMode, approvalThresholdUsd: f.approvalThresholdUsd, allowAdvanced: f.allowAdvanced === "on",
         allowVoice: f.allowVoice === "on", elevenlabsModel: f.elevenlabsModel, voicePrices: JSON.parse(f.voicePrices) };
       for (const [k] of stages) body.stageModels[k] = f[`stage:${k}`];
+      body.aiProvider = f.aiProvider;
+      body.geminiStageModels = {};
+      for (const [k] of stages) body.geminiStageModels[k] = f[`gstage:${k}`];
       await api("PUT", "/api/admin/settings", body);
       m.innerHTML = `<div class="okmsg">Settings saved.</div>`;
+      setAi(body.aiProvider);
       checkAsrKey();
     } catch (e) { showErr(m, e); }
   };

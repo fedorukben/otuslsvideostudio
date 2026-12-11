@@ -22,6 +22,8 @@ export function json(data, status = 200, headers = {}) {
   });
 }
 export const bad = (msg, status = 400) => json({ error: msg }, status);
+// Errors that carry a code (e.g. key_invalid) keep it, so the browser can react to them.
+export const badErr = (e, status = 500) => json({ error: e.message || "Server error", ...(e.code ? { code: e.code, provider: e.provider } : {}) }, e.code === "key_invalid" ? 503 : status);
 
 export async function body(req) {
   try { return await req.json(); } catch { return {}; }
@@ -137,6 +139,15 @@ export const DEFAULT_SETTINGS = {
   allowAdvanced: true, // advanced scenes (Claude-written animation code) may be used
   approvalMode: "none",
   approvalThresholdUsd: 1,
+  // Which AI does the text stages: "anthropic" (Claude) or "gemini" (Google Gemini). Admins switch it in Settings.
+  aiProvider: "anthropic",
+  geminiStageModels: {
+    "math-pass": "gemini-4-hydrogen",
+    "plan": "gemini-4-carbon",
+    "fix": "gemini-4-neon",
+    "revise": "gemini-4-neon",
+    "frame-check": "gemini-4-hydrogen",
+  },
   stageModels: {
     "math-pass": "claude-haiku-5-5",
     "plan": "claude-opus-5-5",
@@ -152,6 +163,10 @@ export const DEFAULT_SETTINGS = {
       longPromptOver: 100000,
       long: { input: 0.5, output: 2.5, cacheWrite: 0.625, cacheRead: 0.05 },
     },
+    // Gemini 4 (December 2026 list prices; output includes thinking tokens). Cache reads assumed at 10% of input.
+    "gemini-4-carbon": { input: 4, output: 20, cacheRead: 0.4 },
+    "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.3 },
+    "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.15 },
   },
   // AssemblyAI is priced per hour of audio. Key terms (custom vocabulary) add a per-hour charge.
   transcriptionPrices: {
@@ -171,6 +186,7 @@ export async function getSettings() {
   return {
     ...DEFAULT_SETTINGS, ...s,
     stageModels: { ...DEFAULT_SETTINGS.stageModels, ...(s.stageModels || {}) },
+    geminiStageModels: { ...DEFAULT_SETTINGS.geminiStageModels, ...(s.geminiStageModels || {}) },
     prices: { ...DEFAULT_SETTINGS.prices, ...(s.prices || {}) },
     transcriptionPrices: { ...DEFAULT_SETTINGS.transcriptionPrices, ...(s.transcriptionPrices || {}) },
     voicePrices: { ...DEFAULT_SETTINGS.voicePrices, ...(s.voicePrices || {}) },
@@ -178,7 +194,10 @@ export async function getSettings() {
   };
 }
 export const saveSettings = (s) => settingsStore().setJSON("config", s);
-export const PROVIDERS = ["anthropic", "assemblyai", "elevenlabs"];
+export const PROVIDERS = ["anthropic", "gemini", "assemblyai", "elevenlabs"];
+// The AI used for the text stages, and the model for one stage.
+export const aiProviderOf = (s) => (s.aiProvider === "gemini" ? "gemini" : "anthropic");
+export const stageModelOf = (s, stage) => (aiProviderOf(s) === "gemini" ? s.geminiStageModels : s.stageModels)[stage];
 export const activeKey = (s, provider = "anthropic") => s.keys.find((k) => (k.provider || "anthropic") === provider && k.active);
 
 export function costOf(prices, model, u) {

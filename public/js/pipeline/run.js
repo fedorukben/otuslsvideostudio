@@ -1,5 +1,5 @@
 // Runs the pipeline stages for one video. UI-agnostic: reports through `ui` callbacks.
-import { api, claude } from "../api.js";
+import { api, claude, modelName, stageName } from "../api.js";
 import { getFile, putFile } from "../idb.js";
 import { decodeFile, toMono16k, speechChunks, slice } from "./audio.js";
 import { loadASR, transcribeRemote, chunksFromWords, buildKeyterms } from "./asr.js";
@@ -32,7 +32,6 @@ async function save(job, patch) {
 }
 
 // "Slide planning — Opus is working". The elapsed time is shown beside the step, not in it.
-const modelName = (m) => (/opus/i.test(m) ? "Opus" : /sonnet/i.test(m) ? "Sonnet" : /haiku/i.test(m) ? "Haiku" : "Claude");
 const status = (ui, stage) => {
   let last = "";
   return (st, sec, model) => {
@@ -69,7 +68,7 @@ export async function analyse(job, ui, asrModel, asrProvider = "browser") {
     ui.progress(1, "Transcribing");
   }
   const spoken = chunks.filter((c) => c.text);
-  ui.step("Turning spoken math into LaTeX (Haiku)");
+  ui.step(`Turning spoken math into LaTeX (${stageName("math-pass")})`);
   const got = await mathPass(job, spoken, ui);
   const merged = spoken.map((c) => ({
     ...c, caption: got.get(c.id)?.caption || c.text, latex: got.get(c.id)?.latex || c.text, flags: got.get(c.id)?.flags || [],
@@ -110,11 +109,11 @@ async function mathPass(job, spoken, ui, size = 15) {
   return got;
 }
 
-// ---------- Stage 2: plan slides (Opus) + automatic fixes (Sonnet) ----------
+// ---------- Stage 2: plan slides + automatic fixes ----------
 export async function plan(job, ui) {
   await save(job, { status: "planning" });
   await Promise.all([loadFonts(), loadMathJax(), loadLogo()]);
-  ui.step("Planning the slides (Opus) — this usually takes 1–3 minutes");
+  ui.step(`Planning the slides (${stageName("plan")}) — this usually takes 1–3 minutes`);
   const r = await claude(job.id, "plan", {
     system: P.PLAN, max_tokens: job.state.advancedMode === "off" ? 16000 : 24000,
     messages: [{ role: "user", content: P.planMessage(job, job.state.chunks) }],
@@ -132,7 +131,7 @@ export async function fixLoop(job, spec, ui, rounds = 3) {
     const errors = await checkSpec(spec, job.state.chunks, { allowAdvanced: job.state.advancedMode !== "off" && job.allowAdvanced !== false });
     if (!errors.length) return spec;
     if (round === rounds) { ui.warn?.(`Some problems remain after ${rounds} fix rounds:\n• ${errors.join("\n• ")}`); return spec; }
-    ui.step(`Fixing ${errors.length} problem${errors.length > 1 ? "s" : ""} (Sonnet)`);
+    ui.step(`Fixing ${errors.length} problem${errors.length > 1 ? "s" : ""} (${stageName("fix")})`);
     const r = await claude(job.id, "fix", {
       system: P.FIX, max_tokens: 24000,
       messages: [{ role: "user", content: `Problems:\n- ${errors.join("\n- ")}\n\nTranscript chunks:\n${chunkList(job)}\n\nSpec:\n${JSON.stringify(spec)}` }],
@@ -143,9 +142,9 @@ export async function fixLoop(job, spec, ui, rounds = 3) {
 }
 const chunkList = (job) => job.state.chunks.map((c) => `[${c.id}] ${c.caption}`).join("\n");
 
-// ---------- Checkpoint B helper: apply comments (Sonnet) ----------
+// ---------- Checkpoint B helper: apply comments ----------
 export async function revise(job, comments, ui) {
-  ui.step("Applying your comments (Sonnet)");
+  ui.step(`Applying your comments (${stageName("revise")})`);
   const text = Object.entries(comments.scenes || {}).filter(([, v]) => v.trim()).map(([k, v]) => `Scene ${Number(k) + 1}: ${v}`).join("\n")
     + (comments.general?.trim() ? `\nGeneral: ${comments.general}` : "");
   const r = await claude(job.id, "revise", {
@@ -203,7 +202,7 @@ export async function render(job, ui, asrModel) {
   const srt = toSrt(capsRaw, lessonStart);
 
   // Final check: one still just after each build change, with what's being said then.
-  ui.step("Final check of key frames (Haiku)");
+  ui.step(`Final check of key frames (${stageName("frame-check")})`);
   let flags = [];
   try {
     const picks = builds.map((b, i) => i).filter((i) => i > 0).slice(0, 12);
@@ -221,7 +220,10 @@ export async function render(job, ui, asrModel) {
         messages: [{ role: "user", content }] }, { onStatus: status(ui, "Final check") });
       flags = (P.parseJSON(r.text).frames || []).filter((f) => !f.ok).map((f) => ({ ...f, build: picks[f.index] }));
     }
-  } catch (e) { ui.warn?.("The final frame check didn't run: " + e.message); }
+  } catch (e) {
+    if (e.code === "key_invalid") throw e; // a dead key needs the person's attention, not just a warning
+    ui.warn?.("The final frame check didn't run: " + e.message);
+  }
 
   builds.dispose?.();
   const name = `${job.title.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "")}_OntarioTech`;

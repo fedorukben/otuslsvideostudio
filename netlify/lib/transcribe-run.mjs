@@ -3,6 +3,7 @@
 import {
   store, reqStore, jobsStore, usageStore, getSettings, decrypt, nowIso, monthOf, newId, activeKey,
 } from "./lib.mjs";
+import { checkKeyResponse } from "./keys.mjs";
 
 const API = "https://api.assemblyai.com";
 export const partsStore = () => store("audio-parts");
@@ -32,7 +33,11 @@ export async function runTranscription(id) {
     const audio = Buffer.concat(bufs);
 
     const up = await fetcher(`${API}/v2/upload`, { method: "POST", headers: { ...auth, "content-type": "application/octet-stream" }, body: audio });
-    if (!up.ok) throw new Error(`AssemblyAI upload failed (${up.status}): ${(await up.text()).slice(0, 300)}`);
+    if (!up.ok) {
+      const t = await up.text();
+      await checkKeyResponse("assemblyai", key, up.status, t, r.owner);
+      throw new Error(`AssemblyAI upload failed (${up.status}): ${t.slice(0, 300)}`);
+    }
     const { upload_url } = await up.json();
 
     const keyterms = (r.keyterms || []).slice(0, 200);
@@ -86,7 +91,7 @@ export async function runTranscription(id) {
     await rs.setJSON(id, r);
   } catch (e) {
     console.error(e);
-    Object.assign(r, { status: "error", error: String(e.message || e), finishedAt: nowIso() });
+    Object.assign(r, { status: "error", error: String(e.message || e), finishedAt: nowIso(), ...(e.code ? { errorCode: e.code, provider: e.provider } : {}) });
     await rs.setJSON(id, r);
   } finally {
     // Privacy: remove the audio parts here and the transcript (and its audio) at AssemblyAI.

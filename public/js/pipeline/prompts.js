@@ -149,6 +149,6 @@ export function advancedRule(job) {
 export function parseJSON(text) {
   let t = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
   const a = t.indexOf("{"), b = t.lastIndexOf("}");
-  if (a < 0 || b < a) throw new Error("Claude's reply wasn't JSON");
+  if (a < 0 || b < a) throw new Error("The AI's reply wasn't JSON");
   return JSON.parse(t.slice(a, b + 1));
 }

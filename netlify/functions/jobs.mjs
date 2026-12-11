@@ -1,8 +1,11 @@
 // /api/jobs — a user's videos. The audio and the finished MP4 never come here;
 // only titles, settings, the transcript text and the slide spec are stored.
 import {
-  jobsStore, json, bad, body, requireUser, getSettings, newId, nowIso, monthOf, jobsForMonth, checkSpend, activeKey, estimateVideoCost, costModel,
+  jobsStore, json, bad, badErr, body, requireUser, getSettings, newId, nowIso, monthOf, jobsForMonth, checkSpend, activeKey, estimateVideoCost, costModel, aiProviderOf, stageModelOf,
 } from "../lib/lib.mjs";
+import { keyBlockResponse, PROVIDER_NAMES } from "../lib/keys.mjs";
+// What the browser needs to know about the AI in use (for labels and indicator lights).
+const aiInfo = (s) => ({ aiProvider: aiProviderOf(s), aiModels: Object.fromEntries(["math-pass", "plan", "fix", "revise", "frame-check"].map((k) => [k, stageModelOf(s, k)])) });
 
 const STATUSES = ["awaiting-approval", "new", "analysing", "review-transcript", "planning", "review-slides", "rendering", "done", "failed"];
 
@@ -23,6 +26,7 @@ export default async (req) => {
         asrProvider: s.asrProvider,
         allowAdvanced: s.allowAdvanced !== false,
         showCost: s.showCost !== false,
+        ...aiInfo(s),
       });
     }
 
@@ -30,7 +34,10 @@ export default async (req) => {
       const b = await body(req);
       if (!b.title) return bad("Give the video a title");
       const s = await getSettings();
-      if (!activeKey(s, "anthropic")) return bad("No Anthropic API key has been set up yet. Ask an admin to add one.");
+      const ai = aiProviderOf(s);
+      if (!activeKey(s, ai)) return bad(`No ${PROVIDER_NAMES[ai]} API key has been set up yet. Ask an admin to add one.`);
+      const keyBlock = keyBlockResponse(s, ai, user) || (s.asrProvider === "assemblyai" && keyBlockResponse(s, "assemblyai", user));
+      if (keyBlock) return keyBlock;
       if (s.asrProvider === "assemblyai" && !activeKey(s, "assemblyai")) {
         return bad("Transcription is set to AssemblyAI, but no AssemblyAI key has been added. Ask an admin to add one or switch back to in-browser Whisper.");
       }
@@ -68,7 +75,7 @@ export default async (req) => {
     if (id) {
       const job = await jobsStore().get(id, { type: "json" });
       if (!job || (job.owner !== user.email && user.role !== "admin")) return bad("Video not found", 404);
-      if (req.method === "GET") { const s = await getSettings(); return json({ job: { ...job, allowAdvanced: s.allowAdvanced !== false }, showCost: s.showCost !== false, asrProvider: s.asrProvider, asrModel: s.asrModel }); }
+      if (req.method === "GET") { const s = await getSettings(); return json({ job: { ...job, allowAdvanced: s.allowAdvanced !== false }, showCost: s.showCost !== false, asrProvider: s.asrProvider, asrModel: s.asrModel, ...aiInfo(s) }); }
       if (req.method === "PATCH") {
         if (job.owner !== user.email) return bad("Only the owner can change this video", 403);
         const b = await body(req);
@@ -94,7 +101,7 @@ export default async (req) => {
     return bad("Not found", 404);
   } catch (e) {
     console.error(e);
-    return bad(e.message || "Server error", 500);
+    return badErr(e);
   }
 };
 

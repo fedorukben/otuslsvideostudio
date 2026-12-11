@@ -185,4 +185,57 @@ cookie = adminCookie;
 await call("POST", "/api/voice/delete", {});
 ok((await call("GET", "/api/voice/me")).voice.status === "none", "voice deleted");
 
+// ---------- Gemini as the AI provider, and API key problems ----------
+cookie = adminCookie;
+await call("PUT", "/api/admin/settings", { monthlyCapUsd: null, defaultUserMonthlyLimitUsd: null, defaultUserMonthlyVideoLimit: null, approvalMode: "none", aiProvider: "gemini" });
+await call("POST", "/api/jobs", { title: "No Gemini key" }, 400);
+ok(true, "Gemini chosen but no Gemini key: new videos are refused");
+await call("POST", "/api/admin/keys", { provider: "gemini", label: "dead", key: "AIzaSy-dead-0123456789abcdefghijklmnop" }, 400);
+ok(true, "a Gemini key the service rejects can't be added");
+const gAdd = await call("POST", "/api/admin/keys", { provider: "gemini", label: "Gemini key", key: "AIzaSy-revoked-0123456789abcdefghijkl" });
+ok(gAdd.verified, "a working Gemini key is checked and added");
+let gs = await call("GET", "/api/jobs");
+ok(gs.aiProvider === "gemini" && gs.aiModels.plan === "gemini-4-carbon" && gs.aiModels["math-pass"] === "gemini-4-hydrogen" && gs.aiModels.fix === "gemini-4-neon",
+  "the browser is told Gemini is in use, with Carbon / Neon / Hydrogen per stage");
+// A non-admin hits the key after it has expired.
+cookie = taCookie;
+const gj = (await call("POST", "/api/jobs", { title: "Gemini job", durationSec: 60 })).job;
+const gst = await call("POST", "/api/claude/start", { jobId: gj.id, stage: "math-pass", request: { messages: [{ role: "user", content: "x" }] } });
+ok(gst.provider === "gemini" && gst.model === "gemini-4-hydrogen", "a stage goes to Gemini Hydrogen");
+let gr;
+for (let i = 0; i < 50; i++) { gr = await call("GET", "/api/claude/result?id=" + gst.id); if (gr.status !== "queued" && gr.status !== "running") break; await new Promise((r) => setTimeout(r, 100)); }
+ok(gr.status === "error" && gr.errorCode === "key_invalid" && /expired/.test(gr.error) && /contact your manager/.test(gr.error), "an expired key tells a non-admin to contact their manager: " + gr.error);
+const blocked = await call("POST", "/api/claude/start", { jobId: gj.id, stage: "math-pass", request: { messages: [{ role: "user", content: "x" }] } }, 503);
+ok(blocked.code === "key_invalid" && /contact your manager/.test(blocked.error), "later calls stop straight away with the same message");
+await call("POST", "/api/jobs", { title: "Another" }, 503);
+ok(true, "starting a new video is stopped too");
+cookie = adminCookie;
+let gk = (await call("GET", "/api/admin/keys")).keys.find((k) => k.provider === "gemini");
+ok(gk.problem?.reason === "expired", "admins see the key flagged as expired");
+const adminBlock = await call("POST", "/api/jobs", { title: "Admin" }, 503);
+ok(/API keys/.test(adminBlock.error) && !/manager/.test(adminBlock.error), "admins are pointed to API keys instead");
+// Replace it: the new key takes over and work resumes.
+await call("POST", "/api/admin/keys", { provider: "gemini", label: "New Gemini key", key: "AIzaSy-good-0123456789abcdefghijklmnopq" });
+gk = (await call("GET", "/api/admin/keys")).keys.filter((k) => k.provider === "gemini");
+ok(gk.find((k) => k.label === "New Gemini key").active && !gk.find((k) => k.label === "Gemini key").active, "a new key takes over from a broken one");
+const gt = await call("POST", `/api/admin/keys/${gk.find((k) => k.label === "New Gemini key").id}/test`, {});
+ok(gt.ok === true && gt.models.includes("gemini-4-neon"), "Test checks a key and lists its models");
+cookie = taCookie;
+const chunks = [{ id: 0, text: "x squared" }];
+const g2 = await call("POST", "/api/claude/start", { jobId: gj.id, stage: "math-pass",
+  request: { system: "[stage:math-pass] go", temperature: 0, messages: [{ role: "user", content: `<chunks>${JSON.stringify(chunks)}</chunks>` }] } });
+for (let i = 0; i < 50; i++) { gr = await call("GET", "/api/claude/result?id=" + g2.id); if (gr.status !== "queued" && gr.status !== "running") break; await new Promise((r) => setTimeout(r, 100)); }
+ok(gr.status === "done" && JSON.parse(gr.text).chunks[0].latex === "x squared" && !gr.text.includes("thinking"), "Gemini reply streamed, thinking left out");
+const textLen = JSON.stringify({ chunks: [{ id: 0, latex: "x squared", flags: [] }] }).length;
+const want = (1500 * 1.5 + 500 * 0.15 + (Math.ceil(textLen / 4) + 300) * 7.5) / 1e6;
+ok(Math.abs(gr.costUsd - want) < 1e-9, `Gemini cost from its token counts ($${gr.costUsd.toFixed(6)})`);
+// Bad keys for the other services
+cookie = adminCookie;
+await call("POST", "/api/admin/keys", { provider: "anthropic", label: "x", key: "sk-ant-dead-abcdefghijklmnop" }, 400);
+await call("POST", "/api/admin/keys", { provider: "assemblyai", label: "x", key: "dead0123456789abcdefghij" }, 400);
+await call("POST", "/api/admin/keys", { provider: "elevenlabs", label: "x", key: "sk_dead0123456789abcdef0123456789" }, 400);
+ok(true, "Anthropic, AssemblyAI and ElevenLabs keys that are rejected can't be added");
+await call("PUT", "/api/admin/settings", { aiProvider: "anthropic" });
+ok((await call("GET", "/api/jobs")).aiProvider === "anthropic", "switching back to Claude");
+
 console.log("\nALL API TESTS PASSED");

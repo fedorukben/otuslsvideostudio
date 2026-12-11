@@ -94,9 +94,53 @@ async function mockEleven(url, init = {}) {
   return j({ detail: "not mocked" }, 404);
 }
 
+// Bad keys are rejected the way each real service rejects them: a key containing "dead" always,
+// one containing "revoked" only on real work (POST), so it passes the check when added and "expires" later.
+function badKeyResponse(url, init = {}) {
+  const h = init.headers || {};
+  const key = h["x-api-key"] || h["x-goog-api-key"] || h.authorization || h["xi-api-key"] || "";
+  if (!(/dead/.test(key) || (/revoked/.test(key) && init.method === "POST"))) return null;
+  const j = (o, status) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+  const u = String(url);
+  if (u.includes("anthropic.com")) return j({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, 401);
+  if (u.includes("googleapis.com")) return j({ error: { code: 400, message: "API key expired. Please renew the API key.", status: "INVALID_ARGUMENT",
+    details: [{ reason: "API_KEY_INVALID" }] } }, 400);
+  if (u.includes("assemblyai.com")) return j({ error: "Authentication error, API token missing/invalid" }, 401);
+  if (u.includes("elevenlabs.io")) return j({ detail: { status: "invalid_api_key", message: "Invalid API key" } }, 401);
+  return null;
+}
+
+// ---- fake Gemini (streamGenerateContent, SSE) ----
+export const geminiCalls = [];
+function mockGemini(url, init = {}) {
+  const u = new URL(url);
+  if (!init.body) return new Response(JSON.stringify({ models: [
+    { name: "models/gemini-4-carbon", supportedGenerationMethods: ["generateContent"] },
+    { name: "models/gemini-4-neon", supportedGenerationMethods: ["generateContent"] },
+    { name: "models/gemini-4-hydrogen", supportedGenerationMethods: ["generateContent"] }] }), { status: 200, headers: { "content-type": "application/json" } });
+  const g = JSON.parse(init.body);
+  const model = decodeURIComponent(u.pathname.split("/").pop().split(":")[0]);
+  geminiCalls.push({ model, body: g });
+  // Re-shape into the Claude-style body replyFor() understands.
+  const body = { system: [{ text: g.systemInstruction?.parts?.map((p) => p.text).join("") || "" }],
+    messages: g.contents.map((c) => ({ role: c.role, content: c.parts.map((p) => (p.text != null ? { type: "text", text: p.text } : { type: "image" })) })) };
+  const text = replyFor(body);
+  const pieces = text.match(/[\s\S]{1,200}/g);
+  const events = pieces.map((t, i) => ({ candidates: [{ content: { role: "model", parts: [{ text: t }] }, ...(i === pieces.length - 1 ? { finishReason: "STOP" } : {}) }],
+    ...(i === pieces.length - 1 ? { usageMetadata: { promptTokenCount: 2000, cachedContentTokenCount: 500, candidatesTokenCount: Math.ceil(text.length / 4), thoughtsTokenCount: 300 } } : {}) }));
+  // a thought part that must be ignored
+  events.unshift({ candidates: [{ content: { role: "model", parts: [{ text: "thinking...", thought: true }] } }] });
+  const sse = events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).join("");
+  return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
 export async function mockFetch(url, init) {
+  const badKey = badKeyResponse(url, init);
+  if (badKey) return badKey;
+  if (String(url).startsWith("https://generativelanguage.googleapis.com")) return mockGemini(url, init);
   if (String(url).startsWith("https://api.assemblyai.com")) return mockAssembly(url, init);
   if (String(url).startsWith("https://api.elevenlabs.io")) return mockEleven(url, init);
+  if (String(url).startsWith("https://api.anthropic.com/v1/models")) return new Response(JSON.stringify({ data: [{ id: "claude-opus-5-5" }] }), { status: 200, headers: { "content-type": "application/json" } });
   const body = JSON.parse(init.body);
   let text = replyFor(body), stop = "end_turn";
   // MOCK_TRUNCATE=1: math-pass replies for more than 3 chunks are cut off, like a reply that hit max_tokens.

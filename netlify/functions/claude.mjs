@@ -2,8 +2,9 @@
 // The browser never sees the API key. It queues a request here; a background
 // function makes the call (up to 15 minutes), records usage and stores the reply.
 import {
-  reqStore, jobsStore, json, bad, body, requireUser, getSettings, checkSpend, newId, nowIso, internalToken, activeKey, approvalBlock,
+  reqStore, jobsStore, json, bad, badErr, body, requireUser, getSettings, checkSpend, newId, nowIso, internalToken, activeKey, approvalBlock, aiProviderOf, stageModelOf,
 } from "../lib/lib.mjs";
+import { keyBlockResponse, PROVIDER_NAMES } from "../lib/keys.mjs";
 import { runRequest } from "../lib/claude-run.mjs";
 
 const STAGES = ["math-pass", "plan", "fix", "revise", "frame-check"];
@@ -23,13 +24,16 @@ export default async (req, context) => {
       const capMsg = await checkSpend(user);
       if (capMsg) return bad(capMsg, 429);
       const s = await getSettings();
-      if (!activeKey(s, "anthropic")) return bad("No Anthropic API key has been set up. Ask an admin to add one.", 503);
-      const model = s.stageModels[b.stage];
+      const provider = aiProviderOf(s);
+      if (!activeKey(s, provider)) return bad(`No ${PROVIDER_NAMES[provider]} API key has been set up. Ask an admin to add one.`, 503);
+      const keyBlock = keyBlockResponse(s, provider, user);
+      if (keyBlock) return keyBlock;
+      const model = stageModelOf(s, b.stage);
       const r = b.request || {};
       if (!Array.isArray(r.messages) || !r.messages.length) return bad("Request needs messages");
       const id = newId();
       await reqStore().setJSON(id, {
-        id, owner: user.email, jobId: job.id, jobTitle: job.title, stage: b.stage, model, status: "queued",
+        id, owner: user.email, jobId: job.id, jobTitle: job.title, stage: b.stage, provider, model, status: "queued",
         createdAt: nowIso(),
         request: {
           system: String(r.system || ""), messages: r.messages,
@@ -50,7 +54,7 @@ export default async (req, context) => {
             error: `Could not start the background call (${resp.status}). Check that background functions are enabled for this site.` });
         }
       }
-      return json({ id, model });
+      return json({ id, model, provider });
     }
 
     if (action === "result" && req.method === "GET") {
@@ -63,7 +67,7 @@ export default async (req, context) => {
     return bad("Not found", 404);
   } catch (e) {
     console.error(e);
-    return bad(e.message || "Server error", 500);
+    return badErr(e);
   }
 };
 

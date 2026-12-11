@@ -1,4 +1,4 @@
-import { api, costListeners, emitCall } from "../api.js";
+import { api, costListeners, emitCall, resultError } from "../api.js";
 // Whisper speech recognition in the browser via transformers.js.
 // The model downloads once from Hugging Face and is cached by the browser.
 // The audio itself never leaves the computer.
@@ -83,7 +83,7 @@ async function waitTranscript(jobId, id, onStatus) {
     const r = await api("GET", `/api/transcribe/result?id=${encodeURIComponent(id)}`);
     onStatus?.(r.status, Math.round((Date.now() - t0) / 1000));
     if (r.status === "done") { for (const f of costListeners) try { f(jobId, r.costUsd || 0); } catch {} return r; }
-    if (r.status === "error") throw new Error(r.error || "Transcription failed");
+    if (r.status === "error") throw resultError(r, "Transcription failed");
     if (Date.now() - t0 > 15 * 60 * 1000) throw new Error("Transcription timed out");
   }
 }

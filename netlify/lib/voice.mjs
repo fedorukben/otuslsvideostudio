@@ -3,6 +3,7 @@
 import {
   store, reqStore, jobsStore, usageStore, getSettings, decrypt, nowIso, monthOf, newId, activeKey, emailKey,
 } from "./lib.mjs";
+import { checkKeyResponse, throwIfKeyFlagged } from "./keys.mjs";
 
 export const API = "https://api.elevenlabs.io";
 export const voices = () => store("voices");
@@ -22,11 +23,12 @@ export function publicVoice(v) {
   };
 }
 
-export async function elevenAuth() {
+export async function elevenAuth(user) {
   const s = await getSettings();
   const key = activeKey(s, "elevenlabs");
   if (!key) throw new Error("No ElevenLabs key has been set up. Ask an admin to add one.");
-  return { s, headers: { "xi-api-key": decrypt(key.enc) } };
+  if (user) throwIfKeyFlagged(s, "elevenlabs", user);
+  return { s, key, headers: { "xi-api-key": decrypt(key.enc) } };
 }
 
 // Removes a voice at ElevenLabs (if any) and the record here.
@@ -54,7 +56,7 @@ export async function runClone(id) {
   const vs = voices();
   const email = emailKey(r.owner);
   try {
-    const { headers } = await elevenAuth();
+    const { headers, key } = await elevenAuth();
     const ps = samplePartsStore();
     const bufs = [];
     for (let n = 0; n < r.parts; n++) {
@@ -70,7 +72,11 @@ export async function runClone(id) {
     form.append("labels", JSON.stringify({ app: "sls-video-studio" }));
     form.append("files", new Blob([audio], { type: r.mime || "audio/mpeg" }), r.sampleName || "sample.m4a");
     const resp = await fetcher()(`${API}/v1/voices/add`, { method: "POST", headers, body: form });
-    if (!resp.ok) throw new Error(`ElevenLabs couldn't create the voice (${resp.status}): ${(await resp.text()).slice(0, 300)}`);
+    if (!resp.ok) {
+      const t = await resp.text();
+      await checkKeyResponse("elevenlabs", key, resp.status, t, r.owner);
+      throw new Error(`ElevenLabs couldn't create the voice (${resp.status}): ${t.slice(0, 300)}`);
+    }
     const out = await resp.json();
     if (!out.voice_id) throw new Error("ElevenLabs didn't return a voice id");
 
@@ -90,7 +96,7 @@ export async function runClone(id) {
     console.error(e);
     const old = await vs.get(email, { type: "json" });
     if (old) await vs.setJSON(email, { ...old, status: old.voiceId ? "ready" : "error", error: String(e.message || e) });
-    Object.assign(r, { status: "error", error: String(e.message || e), finishedAt: nowIso() });
+    Object.assign(r, { status: "error", error: String(e.message || e), finishedAt: nowIso(), ...(e.code ? { errorCode: e.code, provider: e.provider } : {}) });
     await rs.setJSON(id, r);
   } finally {
     for (let n = 0; n < (r.parts || 0); n++) { try { await samplePartsStore().delete(`${id}/${n}`); } catch {} }
@@ -99,7 +105,7 @@ export async function runClone(id) {
 
 // One take of one line, in the person's voice. Returns { audio: Buffer, mime, chars, costUsd, model }.
 export async function speak({ user, voice, text, previousText, nextText, seed, job }) {
-  const { s, headers } = await elevenAuth();
+  const { s, headers, key } = await elevenAuth(user);
   const model = s.elevenlabsModel || "eleven_multilingual_v2";
   const st = { ...DEFAULT_VOICE_SETTINGS, ...(voice.settings || {}) };
   const resp = await fetcher()(`${API}/v1/text-to-speech/${encodeURIComponent(voice.voiceId)}?output_format=mp3_44100_128`, {
@@ -112,7 +118,9 @@ export async function speak({ user, voice, text, previousText, nextText, seed, j
     }),
   });
   if (!resp.ok) {
-    const msg = (await resp.text()).slice(0, 300);
+    const raw = await resp.text();
+    await checkKeyResponse("elevenlabs", key, resp.status, raw, user.email);
+    const msg = raw.slice(0, 300);
     if (resp.status === 404) throw new Error("ElevenLabs can't find your voice any more. Set it up again on the Voice page.");
     throw new Error(`ElevenLabs couldn't make the audio (${resp.status}): ${msg}`);
   }

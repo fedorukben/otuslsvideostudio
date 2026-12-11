@@ -10,9 +10,9 @@ People sign in with email and a password. Admins manage users, API keys and spen
 | --- | --- | --- |
 | 1. Upload narration (M4A/MP3/WAV), title, stream, optional script, tipsheet and notes | Browser | free |
 | 2. Transcribe: **in-browser Whisper** (free, audio stays local) **or AssemblyAI** (metered, word-level timing). Chosen in Settings | Browser, or AssemblyAI via the site | free, or about $0.02 per 5-minute video |
-| 3. Math pass: spoken math to LaTeX, flag ambiguities and slips | Claude Haiku via the site | < $0.01 |
+| 3. Math pass: spoken math to LaTeX, flag ambiguities and slips | Claude Haiku (or Gemini Hydrogen) via the site | < $0.01 |
 | 4. **Checkpoint A**: you fix the transcript and the math | Browser | free |
-| 5. Slide planning: writes a slide *spec* (JSON), not code | Claude Opus via the site | ~$0.30–$0.60 |
+| 5. Slide planning: writes a slide *spec* (JSON), not code | Claude Opus (or Gemini Carbon) via the site | ~$0.30–$0.60 |
 | 6. Spec check (LaTeX, layout, timing), auto-fixed up to 3 rounds | Browser + Claude Sonnet | $0–$0.25 |
 | 7. **Checkpoint B**: every slide shown; comment per scene | Browser (+ Sonnet for comments) | ~$0.10 per round |
 | 8. Timing: each build matched to the words you say | Browser (Whisper) | free |
@@ -37,6 +37,26 @@ People sign in with email and a password. Admins manage users, API keys and spen
 4. **Check that background functions are available** on your Netlify plan. The Opus planning call can take a few minutes, longer than a normal function's limit. If your plan doesn't include them, set `SYNC_CLAUDE=true`; the short stages will work, but planning may time out.
 5. **Open the site.** You'll get *Create the admin account*: enter the setup code, your name, email and a password. This works only once.
 6. **As admin:** add an Anthropic API key under **API keys**, set the monthly cap under **Settings**, and add people under **Users**. New users get a temporary password and choose their own at first sign-in.
+
+## AI provider: Claude or Gemini
+
+Admins choose under **Settings → AI provider** which AI does the text stages (math pass, slide planning, fixes, comments, frame check):
+
+| Stage | Claude | Gemini |
+| --- | --- | --- |
+| Math pass, final frame check | Haiku | Hydrogen (`gemini-4-hydrogen`) |
+| Automatic fixes, review comments | Sonnet | Neon (`gemini-4-neon`) |
+| Slide planning | Opus | Carbon (`gemini-4-carbon`) |
+
+Each has its own key under **API keys** (a Gemini key comes from Google AI Studio on a paid project; Carbon and Neon aren't on the free tier). Model IDs are editable per stage, and the price table covers both. The model names on progress steps and the indicator lights follow the setting. Switching applies to the next step of every video.
+
+## API key problems
+
+Every new key is checked with its service when it's added, and a key the service rejects can't be saved. If a key later turns out to be invalid, expired or missing a permission (Claude, Gemini, AssemblyAI or ElevenLabs), the site:
+
+- shows a pop-up explaining that the key isn't working; people who aren't admins are asked to **contact their manager** so the key can be replaced, and admins get a link to **API keys**;
+- flags the key as *Expired*, *Invalid* or *Missing permission* on the API keys page, with a banner, and stops further calls with that key straight away (nothing is charged);
+- lets the admin press **Test** to re-check a key; adding a new key for that service makes it active automatically.
 
 ## Transcription: Whisper or AssemblyAI
 
