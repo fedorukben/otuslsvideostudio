@@ -18,7 +18,7 @@ with sync_playwright() as p:
     pg.click("text=Create admin"); pg.wait_for_selector("text=My videos")
     pg.goto(BASE + "/#/admin/keys"); pg.wait_for_selector("text=Add a key")
     pg.select_option("select[name=provider]", "gemini")
-    pg.fill("input[name=label]", "TLC Gemini key"); pg.fill("input[name=key]", "AIzaSy-revoked-0123456789abcdefghijkl")
+    pg.fill("input[name=label]", "TLC Gemini key"); pg.fill("input[name=key]", "gemini-test-revoked-0123456789abcdefghijkl")
     pg.click("button:has-text('Add key')"); pg.wait_for_selector("text=TLC Gemini key")
     pg.goto(BASE + "/#/admin/settings"); pg.wait_for_selector("text=AI provider")
     pg.check("input[name=aiProvider][value=gemini]"); time.sleep(0.5)

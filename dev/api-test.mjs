@@ -190,9 +190,9 @@ cookie = adminCookie;
 await call("PUT", "/api/admin/settings", { monthlyCapUsd: null, defaultUserMonthlyLimitUsd: null, defaultUserMonthlyVideoLimit: null, approvalMode: "none", aiProvider: "gemini" });
 await call("POST", "/api/jobs", { title: "No Gemini key" }, 400);
 ok(true, "Gemini chosen but no Gemini key: new videos are refused");
-await call("POST", "/api/admin/keys", { provider: "gemini", label: "dead", key: "AIzaSy-dead-0123456789abcdefghijklmnop" }, 400);
+await call("POST", "/api/admin/keys", { provider: "gemini", label: "dead", key: "gemini-test-dead-0123456789abcdefghijklmnop" }, 400);
 ok(true, "a Gemini key the service rejects can't be added");
-const gAdd = await call("POST", "/api/admin/keys", { provider: "gemini", label: "Gemini key", key: "AIzaSy-revoked-0123456789abcdefghijkl" });
+const gAdd = await call("POST", "/api/admin/keys", { provider: "gemini", label: "Gemini key", key: "gemini-test-revoked-0123456789abcdefghijkl" });
 ok(gAdd.verified, "a working Gemini key is checked and added");
 let gs = await call("GET", "/api/jobs");
 ok(gs.aiProvider === "gemini" && gs.aiModels.plan === "gemini-4-carbon" && gs.aiModels["math-pass"] === "gemini-4-hydrogen" && gs.aiModels.fix === "gemini-4-neon",
@@ -215,7 +215,7 @@ ok(gk.problem?.reason === "expired", "admins see the key flagged as expired");
 const adminBlock = await call("POST", "/api/jobs", { title: "Admin" }, 503);
 ok(/API keys/.test(adminBlock.error) && !/manager/.test(adminBlock.error), "admins are pointed to API keys instead");
 // Replace it: the new key takes over and work resumes.
-await call("POST", "/api/admin/keys", { provider: "gemini", label: "New Gemini key", key: "AIzaSy-good-0123456789abcdefghijklmnopq" });
+await call("POST", "/api/admin/keys", { provider: "gemini", label: "New Gemini key", key: "gemini-test-good-0123456789abcdefghijklmnopq" });
 gk = (await call("GET", "/api/admin/keys")).keys.filter((k) => k.provider === "gemini");
 ok(gk.find((k) => k.label === "New Gemini key").active && !gk.find((k) => k.label === "Gemini key").active, "a new key takes over from a broken one");
 const gt = await call("POST", `/api/admin/keys/${gk.find((k) => k.label === "New Gemini key").id}/test`, {});
