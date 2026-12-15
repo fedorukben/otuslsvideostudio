@@ -1,4 +1,5 @@
 import { api, costListeners, emitCall, resultError } from "../api.js";
+import { frameDb } from "./audio.js";
 // Whisper speech recognition in the browser via transformers.js.
 // The model downloads once from Hugging Face and is cached by the browser.
 // The audio itself never leaves the computer.
@@ -53,9 +54,9 @@ export async function loadASR(modelId = "Xenova/whisper-small.en", onProgress) {
   return asrPromise;
 }
 
-// ---------- AssemblyAI (metered, through the site) ----------
-
-const PART = 3 * 1024 * 1024; // bytes of audio per upload request
+// ---------- Google Cloud Speech-to-Text (metered, through the site) ----------
+const SR = 16000;
+const MAX_PIECE = 55; // seconds; Google's Recognize takes under a minute per request
 
 function toBase64(bytes) {
   let s = "";
@@ -63,14 +64,47 @@ function toBase64(bytes) {
   return btoa(s);
 }
 
-// Uploads the recording, waits for AssemblyAI, and returns {words:[{w,s,e,c}], text, model, costUsd, audioSeconds}.
-export async function transcribeRemote(jobId, file, { durationSec, keyterms, onProgress, onStatus }) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const parts = Math.max(1, Math.ceil(bytes.length / PART));
-  const { id } = await api("POST", "/api/transcribe/start", { jobId, parts, durationSec, keyterms });
-  for (let n = 0; n < parts; n++) {
-    await api("POST", "/api/transcribe/part", { id, n, data: toBase64(bytes.subarray(n * PART, (n + 1) * PART)) });
-    onProgress?.((n + 1) / parts);
+// Splits 16 kHz samples into pieces of at most 55 s, cutting at the quietest 0.3 s in the last 20 s
+// of each piece so no word is cut in half.
+export function splitForUpload(samples, sr = SR, maxSec = MAX_PIECE) {
+  const db = frameDb(samples, sr); // 10 ms frames
+  const dur = samples.length / sr, pieces = [];
+  let cur = 0;
+  while (dur - cur > maxSec) {
+    const from = Math.floor((cur + maxSec - 20) * 100), to = Math.floor((cur + maxSec) * 100) - 30;
+    let best = to, bestDb = Infinity;
+    for (let i = from; i <= to; i++) {
+      let m = 0;
+      for (let j = i; j < i + 30; j++) m += db[j] ?? -120;
+      if (m <= bestDb + 3) { bestDb = Math.min(bestDb, m); best = i; } // ties go to the later spot, for longer pieces
+    }
+    const cut = (best + 15) / 100;
+    pieces.push({ start: +cur.toFixed(3), end: +cut.toFixed(3) });
+    cur = cut;
+  }
+  pieces.push({ start: +cur.toFixed(3), end: +dur.toFixed(3) });
+  return pieces.filter((p) => p.end - p.start > 0.05);
+}
+
+// 16-bit mono WAV of samples[start..end] seconds.
+export function wavBytes(samples, start, end, sr = SR) {
+  const a = Math.floor(start * sr), b = Math.min(samples.length, Math.ceil(end * sr)), n = Math.max(0, b - a);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) { const x = Math.max(-1, Math.min(1, samples[a + i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+  return new Uint8Array(buf);
+}
+
+// Uploads the narration in pieces, waits for Google, and returns {words:[{w,s,e,c}], text, model, costUsd, audioSeconds}.
+export async function transcribeRemote(jobId, samples, { durationSec, keyterms, onProgress, onStatus }) {
+  const pieces = splitForUpload(samples);
+  const { id } = await api("POST", "/api/transcribe/start", { jobId, parts: pieces.length, pieces, durationSec, keyterms });
+  for (let n = 0; n < pieces.length; n++) {
+    await api("POST", "/api/transcribe/part", { id, n, data: toBase64(wavBytes(samples, pieces[n].start, pieces[n].end)) });
+    onProgress?.((n + 1) / pieces.length);
   }
   await api("POST", "/api/transcribe/run", { id });
   emitCall({ type: "start", jobId, stage: "transcribe", audioSeconds: durationSec });
@@ -104,7 +138,7 @@ export function chunksFromWords(words, { minPause = 0.6, maxLen = 25 } = {}) {
   return chunks.map((c) => ({ ...c, start: +c.start.toFixed(3), end: +c.end.toFixed(3), text: c.words.map((w) => w.w).join(" ") }));
 }
 
-// Key terms (custom vocabulary) for AssemblyAI from the title, script, tipsheet and notes.
+// Key terms (speech adaptation phrases) for Google Speech-to-Text from the title, script, tipsheet and notes.
 const STOP = new Set(("about above after again against all also and any are because been before being below between both but " +
   "can could did does doing down during each few for from further had has have having her here hers him his how into its itself " +
   "just more most much must not now off once only other our out over own same she should some such than that their them then " +

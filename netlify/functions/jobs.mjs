@@ -36,10 +36,10 @@ export default async (req) => {
       const s = await getSettings();
       const ai = aiProviderOf(s);
       if (!activeKey(s, ai)) return bad(`No ${PROVIDER_NAMES[ai]} API key has been set up yet. Ask an admin to add one.`);
-      const keyBlock = keyBlockResponse(s, ai, user) || (s.asrProvider === "assemblyai" && keyBlockResponse(s, "assemblyai", user));
+      const keyBlock = keyBlockResponse(s, ai, user) || (s.asrProvider === "google" && keyBlockResponse(s, "googlestt", user));
       if (keyBlock) return keyBlock;
-      if (s.asrProvider === "assemblyai" && !activeKey(s, "assemblyai")) {
-        return bad("Transcription is set to AssemblyAI, but no AssemblyAI key has been added. Ask an admin to add one or switch back to in-browser Whisper.");
+      if (s.asrProvider === "google" && !activeKey(s, "googlestt")) {
+        return bad("Transcription is set to Google Speech-to-Text, but no Google Cloud key has been added. Ask an admin to add one or switch back to in-browser Whisper.");
       }
       const lim = user.monthlyVideoLimit ?? s.defaultUserMonthlyVideoLimit;
       if (lim != null) {

@@ -46,14 +46,14 @@ export async function analyse(job, ui, asrModel, asrProvider = "browser") {
   ui.step("Reading your audio");
   const { samples, file, duration } = await audioFor(job);
   let chunks;
-  if (asrProvider === "assemblyai") {
-    ui.step("Uploading your audio to AssemblyAI");
-    const r = await transcribeRemote(job.id, file, {
+  if (asrProvider === "google") {
+    ui.step("Uploading your audio to Google Speech-to-Text");
+    const r = await transcribeRemote(job.id, samples, {
       durationSec: duration, keyterms: buildKeyterms(job),
       onProgress: (p) => ui.progress(p, "Uploading"),
-      onStatus: ((last) => (st) => { const t = `Transcribing with AssemblyAI (${st === "running" ? "working" : st})`; if (t !== last) { last = t; ui.step(t); } })(""),
+      onStatus: ((last) => (st) => { const t = `Transcribing with Google Speech-to-Text (${st === "running" ? "working" : st})`; if (t !== last) { last = t; ui.step(t); } })(""),
     });
-    if (!r.words?.length) throw new Error("AssemblyAI didn't find any speech in the recording.");
+    if (!r.words?.length) throw new Error("Google Speech-to-Text didn't find any speech in the recording.");
     chunks = chunksFromWords(r.words);
   } else {
     chunks = speechChunks(samples);

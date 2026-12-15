@@ -232,10 +232,46 @@ ok(Math.abs(gr.costUsd - want) < 1e-9, `Gemini cost from its token counts ($${gr
 // Bad keys for the other services
 cookie = adminCookie;
 await call("POST", "/api/admin/keys", { provider: "anthropic", label: "x", key: "sk-ant-dead-abcdefghijklmnop" }, 400);
-await call("POST", "/api/admin/keys", { provider: "assemblyai", label: "x", key: "dead0123456789abcdefghij" }, 400);
 await call("POST", "/api/admin/keys", { provider: "elevenlabs", label: "x", key: "sk_dead0123456789abcdef0123456789" }, 400);
-ok(true, "Anthropic, AssemblyAI and ElevenLabs keys that are rejected can't be added");
+ok(true, "Anthropic and ElevenLabs keys that are rejected can't be added");
 await call("PUT", "/api/admin/settings", { aiProvider: "anthropic" });
 ok((await call("GET", "/api/jobs")).aiProvider === "anthropic", "switching back to Claude");
+
+// ---- Google Cloud Speech-to-Text ----
+// A throwaway service account key made here, so no key-shaped text lives in the repo.
+const { generateKeyPairSync } = await import("node:crypto");
+const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" });
+const sa = (email) => JSON.stringify({ type: "service_account", project_id: "tlc-speech", private_key_id: "abcd1234ef567890",
+  private_key: pem, client_email: email, token_uri: "https://oauth2.googleapis.com/token" });
+await call("POST", "/api/admin/keys", { provider: "googlestt", label: "x", key: "{not json" }, 400);
+await call("POST", "/api/admin/keys", { provider: "googlestt", label: "x", key: JSON.stringify({ type: "authorized_user" }) }, 400);
+await call("POST", "/api/admin/keys", { provider: "googlestt", label: "x", key: sa("dead@tlc-speech.iam.gserviceaccount.com") }, 400);
+ok(true, "bad or rejected service account keys can't be added");
+const added = await call("POST", "/api/admin/keys", { provider: "googlestt", label: "TLC speech", key: sa("svs@tlc-speech.iam.gserviceaccount.com") });
+ok(added.verified, "service account key checked with Google when added");
+const sk = (await call("GET", "/api/admin/keys")).keys.find((x) => x.provider === "googlestt");
+ok(sk.active && sk.account === "svs@tlc-speech.iam.gserviceaccount.com" && sk.project === "tlc-speech" && !sk.enc, "service account shown by account and project");
+ok((await call("POST", `/api/admin/keys/${sk.id}/test`, {})).ok === true, "Test works for the speech key");
+await call("PUT", "/api/admin/settings", { googleSpeech: { model: "chirp_3", location: "nowhere land", language: "en-US" } }, 400);
+await call("PUT", "/api/admin/settings", { asrProvider: "google", googleSpeech: { model: "chirp_3", location: "us", language: "en-US" }, speechPrices: { chirp_3: 0.016 } });
+ok((await call("GET", "/api/jobs")).asrProvider === "google", "transcription set to Google");
+const { job: sj } = await call("POST", "/api/jobs", { title: "Speech test" });
+// Two pieces: 50 s and 20 s of (silent) 16 kHz WAV.
+const wav = (sec) => { const n = sec * 16000, b = Buffer.alloc(44 + n * 2); b.write("RIFF", 0); b.write("WAVE", 8); return b.toString("base64"); };
+await call("POST", "/api/transcribe/start", { jobId: sj.id, parts: 2, pieces: [{ start: 0, end: 70 }, { start: 70, end: 90 }], durationSec: 90 }, 400);
+const tst = await call("POST", "/api/transcribe/start", { jobId: sj.id, parts: 2, pieces: [{ start: 0, end: 50 }, { start: 50, end: 70 }], durationSec: 70, keyterms: ["recurrence", "domino"] });
+await call("POST", "/api/transcribe/part", { id: tst.id, n: 0, data: wav(50) });
+await call("POST", "/api/transcribe/part", { id: tst.id, n: 1, data: wav(20) });
+await call("POST", "/api/transcribe/run", { id: tst.id });
+let gtr;
+for (let i = 0; i < 100; i++) { gtr = await call("GET", "/api/transcribe/result?id=" + tst.id); if (gtr.status === "done" || gtr.status === "error") break; await new Promise((r) => setTimeout(r, 50)); }
+ok(gtr.status === "done", "Google transcription finished: " + (gtr.error || ""));
+const second2 = gtr.words.filter((w) => w.s >= 50);
+ok(gtr.words[0].w === "Okay" && Math.abs(gtr.words[0].s - 0.1) < 0.01 && second2.length && Math.abs(second2[0].s - 50.1) < 0.01, "word times shifted by each piece's start");
+ok(gtr.words.every((w, i) => i === 0 || w.s >= gtr.words[i - 1].s), "words in time order");
+ok(Math.abs(gtr.costUsd - (70 / 60) * 0.016) < 1e-9 && gtr.model === "chirp_3", `billed per second at $0.016/min ($${gtr.costUsd.toFixed(5)})`);
+const gusage = await call("GET", "/api/admin/usage");
+ok(JSON.stringify(gusage).includes("google/chirp_3"), "Speech-to-Text usage metered as google/chirp_3");
+await call("PUT", "/api/admin/settings", { asrProvider: "browser" });
 
 console.log("\nALL API TESTS PASSED");

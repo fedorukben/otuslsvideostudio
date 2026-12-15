@@ -13,7 +13,7 @@ const $nav = document.getElementById("nav");
 let me = null;
 let asrModel = "Xenova/whisper-small.en";
 let showCost = true; // admin setting: show $ on video pages
-let asrProvider = "browser"; // admin setting: "browser" Whisper or "assemblyai"
+let asrProvider = "browser"; // admin setting: "browser" Whisper or "google" (Cloud Speech-to-Text)
 const running = new Map(); // jobId -> {stage, step, progress, label, warnings[], error}
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -47,7 +47,7 @@ function showErr(where, e) {
 // ---------------- API key problems ----------------
 // When a service rejects the site's key (invalid, expired or missing permissions), tell the person plainly
 // in a pop-up: admins are pointed to API keys, everyone else is asked to contact their manager.
-const KEY_SERVICES = { anthropic: "Claude (Anthropic)", gemini: "Gemini (Google)", assemblyai: "AssemblyAI", elevenlabs: "ElevenLabs" };
+const KEY_SERVICES = { anthropic: "Claude (Anthropic)", gemini: "Gemini (Google)", googlestt: "Google Cloud Speech-to-Text", elevenlabs: "ElevenLabs" };
 let keyAlertOpen = false;
 function keyAlert(e) {
   if (keyAlertOpen) return;
@@ -222,8 +222,8 @@ function newView() {
     document.querySelectorAll(".ainame").forEach((el) => (el.textContent = aiName()));
     if (allowAdvanced === false) document.getElementById("advbox").remove();
     asrProvider = ap || asrProvider;
-    document.getElementById("privacy").textContent += asrProvider === "assemblyai"
-      ? ` Your audio is sent to AssemblyAI for transcription and deleted there afterwards; only text goes to ${aiName()}.`
+    document.getElementById("privacy").textContent += asrProvider === "google"
+      ? ` Your audio is sent to Google Cloud Speech-to-Text for transcription, which doesn't keep it; only text goes to ${aiName()}.`
       : ` Your audio stays on this computer; only the transcript text goes to ${aiName()}.`;
   }).catch(() => {});
   document.getElementById("f").onsubmit = async (ev) => {
@@ -285,11 +285,11 @@ function refreshIfOpen(id) { if (openJobId() === id) jobView(id, true); }
 // A small row of labels; each one's light turns orange while that service is working.
 // The AI lights follow Settings → AI provider: Claude's Haiku/Sonnet/Opus or Gemini's Hydrogen/Neon/Carbon.
 const AI_LIGHTS = { anthropic: ["HAIKU", "SONNET", "OPUS"], gemini: ["HYDROGEN", "NEON", "CARBON"] };
-const lightList = () => [...(AI_LIGHTS[ai.provider] || AI_LIGHTS.anthropic), "ASSEMBLYAI", "ELEVENLABS"];
+const lightList = () => [...(AI_LIGHTS[ai.provider] || AI_LIGHTS.anthropic), "GOOGLE STT", "ELEVENLABS"];
 const active = new Map(); // light -> number of calls running
 const lightOf = (ev) => {
   const m = String(ev.model || ""), st = ev.stage;
-  if (st === "transcribe") return "ASSEMBLYAI";
+  if (st === "transcribe") return "GOOGLE STT";
   if (st === "voice" || /elevenlabs/i.test(m)) return "ELEVENLABS";
   const name = modelName(m).toUpperCase();
   return lightList().includes(name) ? name : null;
@@ -372,8 +372,8 @@ callListeners.add((ev) => {
   if (ev.type === "start") {
     let t = TICK[ev.stage] || { rate: 0.0005, cap: 0.05 };
     if (ev.stage === "transcribe") {
-      // AssemblyAI: about $0.26 per hour of audio, usually done in well under a minute
-      const est = ((ev.audioSeconds || 300) / 3600) * 0.26;
+      // Google Speech-to-Text (Chirp 3): about $0.016 per minute of audio, usually done in well under a minute
+      const est = ((ev.audioSeconds || 300) / 60) * 0.016;
       t = { rate: est / 30, cap: est };
     }
     r.pending = { stage: ev.stage, t0: Date.now(), ...t };
@@ -402,7 +402,7 @@ setInterval(() => {
   const v = document.getElementById("rcostv");
   if (v) v.textContent = (r.pending ? "≈ " : "") + money4(r.shown);
   const note = document.getElementById("rcostnote");
-  if (note) note.textContent = r.pending ? `(estimate while ${r.pending.stage === "transcribe" ? "AssemblyAI" : aiName()} works; exact when it finishes)`
+  if (note) note.textContent = r.pending ? `(estimate while ${r.pending.stage === "transcribe" ? "Google Speech-to-Text" : aiName()} works; exact when it finishes)`
     : r.stageCost ? `(+${money(r.stageCost)} this stage)` : "";
   const jc = document.getElementById("jobcost"); if (jc) jc.textContent = money4(r.shown);
 }, 100);
@@ -713,7 +713,7 @@ async function usageView() {
     <h2>Cost estimates</h2>
     <div class="card">
       <p style="margin-top:0">New videos are estimated at <b>${money(u.estimates.base)} + ${money(u.estimates.perMin, 3)} per minute</b> of narration
-        (a 5-minute video: <b>${money(u.estimates.example5min)}</b>, including transcription if AssemblyAI is on).
+        (a 5-minute video: <b>${money(u.estimates.example5min)}</b>, including transcription if Google Speech-to-Text is on).
         ${u.estimates.n ? `Learned from <b>${u.estimates.n}</b> finished video${u.estimates.n > 1 ? "s" : ""}, weighted ${Math.round(u.estimates.weight * 100)}% on your data and the rest on the starting formula; it sharpens as more videos finish.`
           : "No finished videos yet, so this is the starting formula. It starts learning from real costs as videos finish."}</p>
       ${u.estimates.recent.length ? `<table><thead><tr><th>Finished video</th><th>Person</th><th class="num">Length</th><th class="num">Estimated</th><th class="num">Actual</th><th class="num">Difference</th></tr></thead><tbody>
@@ -793,14 +793,14 @@ async function usersView() {
 async function keysView() {
   $app.innerHTML = `<div class="eyebrow">Admin</div><h1>API keys</h1><div id="k">${loading("Loading keys")}</div>`;
   const { keys } = await api("GET", "/api/admin/keys");
-  const NAMES = { anthropic: "Anthropic (Claude)", gemini: "Google Gemini", assemblyai: "AssemblyAI (transcription)", elevenlabs: "ElevenLabs (voice patching)" };
+  const NAMES = { anthropic: "Anthropic (Claude)", gemini: "Google Gemini", googlestt: "Google Cloud Speech-to-Text (transcription)", elevenlabs: "ElevenLabs (voice patching)" };
   const PROBLEM = { expired: "Expired", permissions: "Missing permission", invalid: "Invalid" };
   const broken = keys.filter((k) => k.active && k.problem);
   const table = (provider) => {
     const mine = keys.filter((k) => (k.provider || "anthropic") === provider);
     return `<h2>${NAMES[provider]}</h2>
     <table><thead><tr><th>Label</th><th>Key</th><th>Added</th><th>Status</th><th></th></tr></thead><tbody>
-    ${mine.map((k) => `<tr data-id="${esc(k.id)}"><td>${esc(k.label)}</td><td class="mono">${provider === "anthropic" ? "sk-ant-" : ""}…${esc(k.last4)}</td>
+    ${mine.map((k) => `<tr data-id="${esc(k.id)}"><td>${esc(k.label)}</td><td class="mono">${k.account ? `${esc(k.account)}<br><span class="small muted">project ${esc(k.project)}</span>` : `${provider === "anthropic" ? "sk-ant-" : ""}…${esc(k.last4)}`}</td>
       <td class="small">${when(k.addedAt)}<br>${esc(k.addedBy)}</td>
       <td>${k.problem ? `<span class="status failed" title="${esc(k.problem.detail || "")}">${PROBLEM[k.problem.reason] || "Not working"}</span>${k.active ? '<br><span class="small muted">still active</span>' : ""}`
         : k.active ? '<span class="status done">Active</span>' : ""}
@@ -809,19 +809,22 @@ async function keysView() {
       `<tr><td colspan="5" class="muted">${provider === "anthropic" ? "No key yet. Needed when Settings → AI provider is Claude."
         : provider === "gemini" ? "No key yet. Needed when Settings → AI provider is Gemini. Create one in Google AI Studio on a paid project (Carbon and Neon aren't on the free tier)."
         : provider === "elevenlabs" ? "No key yet. Needed only for the optional Voice feature. Give the key two permissions: Text to Speech (Access) and Voices (Write); leave the rest off and don't restrict it by IP."
-        : "No key yet. Needed only if Settings → Transcription is set to AssemblyAI."}</td></tr>`}</tbody></table>`;
+        : "No key yet. Needed only if Settings → Transcription is set to Google Speech-to-Text. In Google Cloud: enable the Speech-to-Text API on a project with billing, create a service account with the Cloud Speech Client role, add a JSON key, and paste that file here."}</td></tr>`}</tbody></table>`;
   };
   document.getElementById("k").outerHTML = `
     <p class="muted">Keys are encrypted on the server and never sent to anyone's browser. Every call uses the active key for its service and is metered on the Usage page. New keys are checked with the service when you add them; <b>Test</b> checks one again.</p>
     ${broken.map((k) => `<div class="err"><b>The active ${esc(NAMES[k.provider])} key ${k.problem.reason === "expired" ? "has expired" : k.problem.reason === "permissions" ? "is missing a permission" : "isn't valid"}</b> (found ${when(k.problem.at)}). People using it are being asked to contact their manager. Add a new key below (it takes over automatically), or press Test once it's fixed.</div>`).join("")}
     <div id="t"></div>
-    ${table("anthropic")}${table("gemini")}${table("assemblyai")}${table("elevenlabs")}
+    ${table("anthropic")}${table("gemini")}${table("googlestt")}${table("elevenlabs")}
     <div id="m"></div>
     <h2>Add a key</h2>
     <form id="add" class="card"><div class="grid g3">
-      <label>Service<select name="provider"><option value="anthropic">Anthropic (Claude)</option><option value="gemini">Google Gemini</option><option value="assemblyai">AssemblyAI (transcription)</option><option value="elevenlabs">ElevenLabs (voice patching)</option></select></label>
+      <label>Service<select name="provider"><option value="anthropic">Anthropic (Claude)</option><option value="gemini">Google Gemini</option><option value="googlestt">Google Cloud Speech-to-Text (transcription)</option><option value="elevenlabs">ElevenLabs (voice patching)</option></select></label>
       <label>Label<input name="label" placeholder="TLC budget key" required></label>
-      <label>API key<input name="key" type="password" autocomplete="off" placeholder="sk-ant-…, AIza…, AssemblyAI or ElevenLabs key" required></label></div>
+      <label id="keyfield">API key<input name="key" type="password" autocomplete="off" placeholder="sk-ant-…, AIza… or ElevenLabs key" required></label></div>
+      <div id="safield" style="display:none"><label>Service account key <span class="muted">(the JSON file from Google Cloud → IAM → Service accounts → Keys)</span>
+        <input type="file" id="safile" accept=".json,application/json">
+        <textarea name="sakey" class="mono" rows="5" placeholder='or paste it here: { "type": "service_account", … }'></textarea></label></div>
       <div class="actions"><button>Add key</button></div></form>`;
   const m = document.getElementById("m");
   $app.querySelectorAll("tr[data-id]").forEach((tr) => {
@@ -840,10 +843,27 @@ async function keysView() {
     };
     tr.querySelector('[data-act="del"]').onclick = async () => { if (confirm("Remove this key?")) { await api("DELETE", `/api/admin/keys/${id}`); keysView(); } };
   });
+  // Google Speech-to-Text takes a service account JSON key file instead of a one-line API key.
+  const prov = document.querySelector('#add select[name="provider"]');
+  const swapKeyField = () => {
+    const sa = prov.value === "googlestt";
+    document.getElementById("keyfield").style.display = sa ? "none" : "";
+    document.querySelector('#add input[name="key"]').required = !sa;
+    document.getElementById("safield").style.display = sa ? "" : "none";
+  };
+  prov.onchange = swapKeyField;
+  swapKeyField();
+  document.getElementById("safile").onchange = async (ev) => {
+    const f = ev.target.files[0];
+    if (f) document.querySelector('#add textarea[name="sakey"]').value = await f.text();
+  };
   document.getElementById("add").onsubmit = async (ev) => {
     ev.preventDefault();
     try {
-      const r = await api("POST", "/api/admin/keys", form(ev.target));
+      const f = form(ev.target);
+      if (f.provider === "googlestt") f.key = f.sakey;
+      delete f.sakey;
+      const r = await api("POST", "/api/admin/keys", f);
       await keysView();
       if (r.note) document.getElementById("t").innerHTML = `<div class="warn">${esc(r.note)}</div>`;
     } catch (e) { showErr(m, e); }
@@ -867,7 +887,7 @@ async function settingsView() {
     <label class="switch"><input type="checkbox" name="showCost" ${s.showCost !== false ? "checked" : ""}>
       <span>Show costs while making videos <span class="muted">(a live $ total as each AI step finishes, plus the cost on each video. Admins always see costs on the Usage page.)</span></span></label><p class="small muted">When a cap is reached, new AI calls are blocked until next month or until you raise it. A call already running finishes.</p></div>
     <div class="card"><h3>Approval</h3>
-      <p class="small muted">Whether an admin has to approve a video before it can spend anything. The estimate starts at about $0.46 plus $0.04 per minute of narration (plus transcription if AssemblyAI is chosen) and learns from the real cost of each finished video; see Usage → Cost estimates. Admins' own videos are approved automatically.</p>
+      <p class="small muted">Whether an admin has to approve a video before it can spend anything. The estimate starts at about $0.46 plus $0.04 per minute of narration (plus transcription if Google Speech-to-Text is chosen) and learns from the real cost of each finished video; see Usage → Cost estimates. Admins' own videos are approved automatically.</p>
       <label class="switch"><input type="radio" name="approvalMode" value="none" ${(s.approvalMode || "none") === "none" ? "checked" : ""}><span>No approval needed</span></label>
       <label class="switch"><input type="radio" name="approvalMode" value="threshold" ${s.approvalMode === "threshold" ? "checked" : ""}>
         <span>Approval when the estimate is over <input name="approvalThresholdUsd" type="number" min="0" step="0.05" value="${s.approvalThresholdUsd ?? 1}" style="width:100px;display:inline-block;margin:0 6px" aria-label="Approval threshold in dollars"> USD</span></label>
@@ -889,19 +909,27 @@ async function settingsView() {
     </div>
     <div class="card"><h3>Transcription</h3>
       <p class="small muted">How narration is turned into text. You can switch at any time; videos already transcribed keep their transcript.</p>
-      <label class="switch"><input type="radio" name="asrProvider" value="browser" ${s.asrProvider !== "assemblyai" ? "checked" : ""}>
+      <label class="switch"><input type="radio" name="asrProvider" value="browser" ${s.asrProvider !== "google" ? "checked" : ""}>
         <span>In-browser Whisper — free <span class="muted">(audio never leaves the computer; downloads a speech model the first time; slide timing comes from pauses)</span></span></label>
-      <label class="switch"><input type="radio" name="asrProvider" value="assemblyai" ${s.asrProvider === "assemblyai" ? "checked" : ""}>
-        <span>AssemblyAI — metered, about $0.02 for a 5-minute video <span class="muted">(timing for every word, so slides and captions line up exactly; your script and tipsheet are sent as key terms; audio goes to AssemblyAI and the transcript is deleted there afterwards; needs an AssemblyAI key)</span></span></label>
+      <label class="switch"><input type="radio" name="asrProvider" value="google" ${s.asrProvider === "google" ? "checked" : ""}>
+        <span>Google Cloud Speech-to-Text — metered, about $0.08 for a 5-minute video <span class="muted">(Chirp 3; timing for every word, so slides and captions line up exactly; your script and tipsheet are sent as key terms; audio goes to Google, which doesn't keep it; needs a Google Cloud service account key)</span></span></label>
       <div id="asrwarn"></div>
       <div class="grid g2">
       <label>Whisper model <span class="muted">(in-browser option)</span>
         <select name="asrModel">${[["Xenova/whisper-small.en", "Whisper small (English) — most accurate, ~250 MB download"],
           ["Xenova/whisper-base.en", "Whisper base (English) — faster, ~80 MB"], ["Xenova/whisper-tiny.en", "Whisper tiny (English) — fastest, least accurate"]]
           .map(([v, l]) => `<option value="${v}" ${s.asrModel === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label>AssemblyAI prices <span class="muted">(USD per hour of audio, by model; key terms add a per-hour charge)</span>
-        <textarea name="transcriptionPrices" class="mono" rows="7">${esc(JSON.stringify(s.transcriptionPrices, null, 2))}</textarea></label>
-      </div></div>
+      <label>Speech-to-Text prices <span class="muted">(USD per minute of audio, by model)</span>
+        <textarea name="speechPrices" class="mono" rows="6">${esc(JSON.stringify(s.speechPrices, null, 2))}</textarea></label>
+      </div>
+      <div class="grid g3">
+      <label>Speech-to-Text model<input name="gsModel" list="gs-models" value="${esc(s.googleSpeech?.model || "chirp_3")}"></label>
+      <datalist id="gs-models"><option value="chirp_3"><option value="chirp_2"></datalist>
+      <label>Location <span class="muted">(where Google processes the audio)</span><input name="gsLocation" list="gs-locs" value="${esc(s.googleSpeech?.location || "us")}"></label>
+      <datalist id="gs-locs"><option value="us"><option value="eu"><option value="northamerica-northeast1"></datalist>
+      <label>Language<input name="gsLanguage" value="${esc(s.googleSpeech?.language || "en-US")}"></label>
+      </div>
+      <p class="small muted">Chirp 3 runs only in some locations: <span class="mono">us</span> and <span class="mono">eu</span> are multi-region; <span class="mono">northamerica-northeast1</span> keeps audio in Montréal. Use Test under API keys after changing these.</p></div>
     <div class="card"><h3>Voice patching (ElevenLabs)</h3>
       <p class="small muted">Each person can turn on an AI copy of their own voice on their Voice page, then use it to re-say a line of their narration instead of re-recording. Their sample goes to ElevenLabs once to make the voice and isn't kept here. Needs an ElevenLabs key under API keys.</p>
       <label class="switch"><input type="checkbox" name="allowVoice" ${s.allowVoice !== false ? "checked" : ""}>
@@ -919,15 +947,15 @@ async function settingsView() {
       <p class="small muted">Used to work out costs from each response's token counts. Covers both Claude and Gemini models; update these if Anthropic's or Google's prices change. A model's "long" prices apply when a prompt is over its threshold. Gemini output includes thinking tokens.</p>
       <textarea name="prices" class="mono" rows="14">${esc(JSON.stringify(s.prices, null, 2))}</textarea></div>
     <div id="m"></div><div class="actions"><button>Save settings</button></div></form>`;
-  // Warn if AssemblyAI is chosen without a key.
+  // Warn if Google Speech-to-Text is chosen without a key.
   const checkAsrKey = async () => {
     const choice = document.querySelector('input[name="asrProvider"]:checked')?.value;
     const box = document.getElementById("asrwarn");
     if (!box) return;
-    if (choice !== "assemblyai") { box.innerHTML = ""; return; }
+    if (choice !== "google") { box.innerHTML = ""; return; }
     const { keys } = await api("GET", "/api/admin/keys");
-    box.innerHTML = keys.some((k) => k.provider === "assemblyai" && k.active) ? ""
-      : `<div class="warn">No AssemblyAI key yet. Add one under <a href="#/admin/keys">API keys</a>, or new videos can't be transcribed.</div>`;
+    box.innerHTML = keys.some((k) => k.provider === "googlestt" && k.active) ? ""
+      : `<div class="warn">No Google Cloud Speech-to-Text key yet. Add one under <a href="#/admin/keys">API keys</a>, or new videos can't be transcribed.</div>`;
   };
   document.querySelectorAll('input[name="asrProvider"]').forEach((r) => (r.onchange = checkAsrKey));
   checkAsrKey();
@@ -952,7 +980,8 @@ async function settingsView() {
     try {
       const body = { monthlyCapUsd: f.monthlyCapUsd, defaultUserMonthlyLimitUsd: f.defaultUserMonthlyLimitUsd,
         defaultUserMonthlyVideoLimit: f.defaultUserMonthlyVideoLimit, asrModel: f.asrModel, stageModels: {}, prices: JSON.parse(f.prices),
-        showCost: f.showCost === "on", asrProvider: f.asrProvider, transcriptionPrices: JSON.parse(f.transcriptionPrices),
+        showCost: f.showCost === "on", asrProvider: f.asrProvider, speechPrices: JSON.parse(f.speechPrices),
+        googleSpeech: { model: f.gsModel, location: f.gsLocation, language: f.gsLanguage },
         approvalMode: f.approvalMode, approvalThresholdUsd: f.approvalThresholdUsd, allowAdvanced: f.allowAdvanced === "on",
         allowVoice: f.allowVoice === "on", elevenlabsModel: f.elevenlabsModel, voicePrices: JSON.parse(f.voicePrices) };
       for (const [k] of stages) body.stageModels[k] = f[`stage:${k}`];

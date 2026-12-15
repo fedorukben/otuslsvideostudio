@@ -1,9 +1,10 @@
 // API key health: spots a key that is invalid, expired or missing permissions, flags it for admins,
 // and gives the person a clear message (non-admins are asked to contact their manager).
 import { getSettings, saveSettings, users, emailKey, nowIso, json, activeKey } from "./lib.mjs";
+import { parseServiceAccount, accessToken, recognize, silentWavB64 } from "./google-speech.mjs";
 
 export const PROVIDER_NAMES = {
-  anthropic: "Anthropic (Claude)", gemini: "Google Gemini", assemblyai: "AssemblyAI", elevenlabs: "ElevenLabs",
+  anthropic: "Anthropic (Claude)", gemini: "Google Gemini", googlestt: "Google Cloud Speech-to-Text", elevenlabs: "ElevenLabs",
 };
 
 // From a failed response, decide whether the key itself is the problem.
@@ -21,7 +22,13 @@ export function keyProblem(provider, status, text) {
     if (status === 401) return "invalid";
     if (status === 403 && /API_KEY|api key|leaked|suspended|SERVICE_BLOCKED/i.test(t)) return "invalid";
   }
-  if (provider === "assemblyai" && status === 401) return expired ? "expired" : "invalid";
+  if (provider === "googlestt") {
+    // Token exchange: the service account key was deleted, disabled or mistyped.
+    if (/invalid_grant|invalid_client|account not found|Invalid JWT/i.test(t)) return expired ? "expired" : "invalid";
+    if (status === 401) return "invalid";
+    // The account can't use Speech-to-Text: missing role, API not enabled, or billing off.
+    if (status === 403) return "permissions";
+  }
   if (provider === "elevenlabs" && status === 401) return /missing_permissions/i.test(t) ? "permissions" : expired ? "expired" : "invalid";
   return null;
 }
@@ -31,8 +38,10 @@ export function keyMessage(provider, reason, isAdmin) {
     : reason === "permissions" ? "is missing a permission it needs"
     : "isn't valid any more (it may have been revoked, or entered incorrectly)";
   const base = `The ${PROVIDER_NAMES[provider] || provider} API key this site uses ${what}, so this step couldn't run. Nothing was charged.`;
+  const hint = provider === "googlestt" && reason === "permissions"
+    ? " In Google Cloud, check that the Speech-to-Text API is enabled, billing is on, and the service account has the Cloud Speech Client role." : "";
   return isAdmin
-    ? `${base} Add a new key under Admin → API keys, or use Test there once it's fixed.`
+    ? `${base}${hint} Add a new key under Admin → API keys, or use Test there once it's fixed.`
     : `${base} Please contact your manager so they can replace the key, then try again.`;
 }
 
@@ -82,9 +91,9 @@ export async function testKey(provider, apiKey) {
   const req = {
     anthropic: ["https://api.anthropic.com/v1/models?limit=100", { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }],
     gemini: ["https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", { "x-goog-api-key": apiKey }],
-    assemblyai: ["https://api.assemblyai.com/v2/transcript?limit=1", { authorization: apiKey }],
     elevenlabs: ["https://api.elevenlabs.io/v1/voices?page_size=1", { "xi-api-key": apiKey }],
   }[provider];
+  if (provider === "googlestt") return testGoogleSpeech(apiKey, fetcher);
   if (!req) return { ok: null };
   try {
     const r = await fetcher(req[0], { headers: req[1] });
@@ -102,6 +111,30 @@ export async function testKey(provider, apiKey) {
     if (provider === "elevenlabs" && /missing_permissions/i.test(text)) return { ok: true };
     const reason = keyProblem(provider, r.status, text);
     return reason ? { ok: false, reason, detail: text.slice(0, 300) } : { ok: null, detail: `${r.status}: ${text.slice(0, 200)}` };
+  } catch (e) {
+    return { ok: null, detail: String(e.message || e) };
+  }
+}
+
+// A service account key works if Google signs it in and it can transcribe one second of silence
+// with the chosen model and location (billed as about one second of audio).
+async function testGoogleSpeech(json, fetcher) {
+  let sa;
+  try { sa = parseServiceAccount(json); } catch (e) { return { ok: false, reason: "invalid", detail: e.message }; }
+  try {
+    const tok = await accessToken(sa, fetcher);
+    if (!tok.token) {
+      const reason = keyProblem("googlestt", tok.status, tok.text);
+      return reason ? { ok: false, reason, detail: String(tok.text).slice(0, 300) } : { ok: null, detail: `${tok.status}: ${String(tok.text).slice(0, 200)}` };
+    }
+    const cfg = (await getSettings()).googleSpeech;
+    const r = await recognize({ sa, token: tok.token, cfg, contentB64: silentWavB64(1), fetcher });
+    if (r.ok) return { ok: true, models: [cfg.model] };
+    const text = await r.text();
+    const reason = keyProblem("googlestt", r.status, text);
+    if (reason) return { ok: false, reason, detail: text.slice(0, 300) };
+    // 400/404: the key is fine but the model, location or language isn't; say so without blaming the key.
+    return { ok: null, detail: `${r.status}: ${text.slice(0, 200)} (check Settings → Transcription: model ${cfg.model}, location ${cfg.location})` };
   } catch (e) {
     return { ok: null, detail: String(e.message || e) };
   }

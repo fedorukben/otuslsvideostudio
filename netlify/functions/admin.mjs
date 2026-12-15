@@ -5,6 +5,7 @@ import {
 } from "../lib/lib.mjs";
 import { deleteVoice } from "../lib/voice.mjs";
 import { testKey, keyMessage, PROVIDER_NAMES } from "../lib/keys.mjs";
+import { parseServiceAccount } from "../lib/google-speech.mjs";
 
 export default async (req) => {
   const { user: admin, error } = await requireUser(req, "admin");
@@ -73,7 +74,8 @@ export default async (req) => {
         const key = String(b.key || "").trim();
         const provider = PROVIDERS.includes(b.provider) ? b.provider : "anthropic";
         if (provider === "anthropic" && !key.startsWith("sk-ant-")) return bad("That doesn't look like an Anthropic API key (it should start with sk-ant-)");
-        if (provider === "assemblyai" && !/^[A-Za-z0-9_-]{20,}$/.test(key)) return bad("That doesn't look like an AssemblyAI API key");
+        let sa = null;
+        if (provider === "googlestt") { try { sa = parseServiceAccount(key); } catch (e) { return bad(e.message); } }
         if (provider === "elevenlabs" && !/^[A-Za-z0-9_-]{20,}$/.test(key)) return bad("That doesn't look like an ElevenLabs API key");
         if (provider === "gemini" && !/^[A-Za-z0-9_.-]{30,}$/.test(key)) return bad("That doesn't look like a Gemini API key (from Google AI Studio, usually starting with AIza)");
         // Check it with the service first, so a mistyped or expired key is caught now rather than mid-video.
@@ -83,8 +85,10 @@ export default async (req) => {
         const current = s.keys.find((x) => x.provider === provider && x.active);
         const takeOver = !current || !!current.problem;
         if (takeOver) s.keys.forEach((x) => { if (x.provider === provider) x.active = false; });
-        const k = { id: newId(), provider, label: b.label || { assemblyai: "AssemblyAI key", elevenlabs: "ElevenLabs key", gemini: "Gemini key" }[provider] || "Anthropic key",
-          last4: key.slice(-4), enc: encrypt(key), active: takeOver,
+        const k = { id: newId(), provider, label: b.label || { googlestt: "Speech-to-Text key", elevenlabs: "ElevenLabs key", gemini: "Gemini key" }[provider] || "Anthropic key",
+          // A service account key is shown by its account and project rather than its last characters.
+          last4: sa ? sa.private_key_id?.slice(-4) || "" : key.slice(-4), ...(sa ? { account: sa.client_email, project: sa.project_id } : {}),
+          enc: encrypt(sa ? JSON.stringify(sa) : key), active: takeOver,
           addedAt: nowIso(), addedBy: admin.email, ...(t.ok ? { checkedAt: nowIso() } : {}) };
         s.keys.push(k);
         await saveSettings(s);
@@ -165,13 +169,16 @@ export default async (req) => {
           if (b[f] !== undefined) s[f] = num(b[f]);
         }
         if (typeof b.asrModel === "string" && b.asrModel) s.asrModel = b.asrModel;
-        if (["browser", "assemblyai"].includes(b.asrProvider)) s.asrProvider = b.asrProvider;
-        if (b.transcriptionPrices && typeof b.transcriptionPrices === "object") {
-          const tp = b.transcriptionPrices;
-          if (typeof tp.keytermsPerHour !== "number" || !tp.perHour || Object.values(tp.perHour).some((v) => typeof v !== "number")) {
-            return bad("Transcription prices need numeric perHour values and keytermsPerHour");
-          }
-          s.transcriptionPrices = tp;
+        if (["browser", "google"].includes(b.asrProvider)) s.asrProvider = b.asrProvider;
+        if (b.speechPrices && typeof b.speechPrices === "object") {
+          if (Object.values(b.speechPrices).some((v) => typeof v !== "number" || v < 0)) return bad("Speech-to-Text prices must be numbers (USD per minute of audio)");
+          s.speechPrices = b.speechPrices;
+        }
+        if (b.googleSpeech && typeof b.googleSpeech === "object") {
+          const g = b.googleSpeech, clean = (v, re) => (typeof v === "string" && re.test(v.trim()) ? v.trim() : null);
+          const model = clean(g.model, /^[a-z0-9_]{2,40}$/), location = clean(g.location, /^[a-z0-9-]{2,40}$/), language = clean(g.language, /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/);
+          if (!model || !location || !language) return bad("Speech-to-Text needs a model (like chirp_3), a location (like us) and a language (like en-US)");
+          s.googleSpeech = { model, location, language };
         }
         if (typeof b.showCost === "boolean") s.showCost = b.showCost;
         if (typeof b.allowAdvanced === "boolean") s.allowAdvanced = b.allowAdvanced;

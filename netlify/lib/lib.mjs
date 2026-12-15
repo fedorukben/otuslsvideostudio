@@ -131,9 +131,11 @@ export const DEFAULT_SETTINGS = {
   defaultUserMonthlyLimitUsd: null,
   defaultUserMonthlyVideoLimit: null,
   asrModel: "Xenova/whisper-small.en",
-  // Transcription: "browser" (free Whisper on the user's computer) or "assemblyai" (metered API, word-level timing)
+  // Transcription: "browser" (free Whisper on the user's computer) or "google" (Google Cloud Speech-to-Text, metered, word-level timing)
   asrProvider: "browser",
-  assemblyaiModels: ["universal-3-5-pro", "universal-2"], // priority list sent as speech_models
+  // Google Cloud Speech-to-Text v2. chirp_3 needs a regional endpoint: "us", "eu", or a region such as
+  // "northamerica-northeast1" (Montréal) where Chirp 3 is offered.
+  googleSpeech: { model: "chirp_3", location: "us", language: "en-US" },
   showCost: true, // show $ on video pages, including a live total while a video is being made
   // Admin approval before a video can spend anything: "none", "threshold" (estimate over approvalThresholdUsd) or "always".
   allowAdvanced: true, // advanced scenes (Claude-written animation code) may be used
@@ -168,33 +170,35 @@ export const DEFAULT_SETTINGS = {
     "gemini-4-neon": { input: 3, output: 15, cacheRead: 0.3 },
     "gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.15 },
   },
-  // AssemblyAI is priced per hour of audio. Key terms (custom vocabulary) add a per-hour charge.
-  transcriptionPrices: {
-    perHour: { "universal-3-5-pro": 0.21, "universal-3-pro": 0.21, "universal-2": 0.15 },
-    keytermsPerHour: 0.05,
-  },
+  // Google Speech-to-Text, USD per minute of audio by model (billed by the second; first 60 minutes a month are free,
+  // which isn't counted here). Key terms (speech adaptation) cost nothing extra.
+  speechPrices: { chirp_3: 0.016, chirp_2: 0.016, chirp: 0.016, latest_long: 0.016 },
   // Voice patching: each person can clone their own voice (ElevenLabs Instant Voice Clone) to re-say a line.
   allowVoice: true,
   elevenlabsModel: "eleven_multilingual_v2",
   voicePrices: { // USD per 1,000 characters of generated speech, by ElevenLabs model
     "eleven_multilingual_v2": 0.10, "eleven_v3": 0.10, "eleven_flash_v2_5": 0.05, "eleven_turbo_v2_5": 0.05,
   },
-  keys: [], // [{id, provider: "anthropic"|"assemblyai"|"elevenlabs", label, last4, enc, active, addedAt, addedBy}]
+  keys: [], // [{id, provider: "anthropic"|"gemini"|"googlestt"|"elevenlabs", label, last4, enc, active, addedAt, addedBy}]
 };
 export async function getSettings() {
   const s = (await settingsStore().get("config", { type: "json" })) || {};
+  const { transcriptionPrices, assemblyaiModels, ...rest } = s; // AssemblyAI settings, no longer used
   return {
-    ...DEFAULT_SETTINGS, ...s,
+    ...DEFAULT_SETTINGS, ...rest,
+    // AssemblyAI was replaced by Google Cloud Speech-to-Text (Dec 2026); a site set to AssemblyAI moves to Google.
+    asrProvider: s.asrProvider === "google" || s.asrProvider === "assemblyai" ? "google" : "browser",
+    googleSpeech: { ...DEFAULT_SETTINGS.googleSpeech, ...(s.googleSpeech || {}) },
+    speechPrices: { ...DEFAULT_SETTINGS.speechPrices, ...(s.speechPrices || {}) },
     stageModels: { ...DEFAULT_SETTINGS.stageModels, ...(s.stageModels || {}) },
     geminiStageModels: { ...DEFAULT_SETTINGS.geminiStageModels, ...(s.geminiStageModels || {}) },
     prices: { ...DEFAULT_SETTINGS.prices, ...(s.prices || {}) },
-    transcriptionPrices: { ...DEFAULT_SETTINGS.transcriptionPrices, ...(s.transcriptionPrices || {}) },
     voicePrices: { ...DEFAULT_SETTINGS.voicePrices, ...(s.voicePrices || {}) },
     keys: (s.keys || []).map((k) => ({ provider: "anthropic", ...k })),
   };
 }
 export const saveSettings = (s) => settingsStore().setJSON("config", s);
-export const PROVIDERS = ["anthropic", "gemini", "assemblyai", "elevenlabs"];
+export const PROVIDERS = ["anthropic", "gemini", "googlestt", "elevenlabs"];
 // The AI used for the text stages, and the model for one stage.
 export const aiProviderOf = (s) => (s.aiProvider === "gemini" ? "gemini" : "anthropic");
 export const stageModelOf = (s, stage) => (aiProviderOf(s) === "gemini" ? s.geminiStageModels : s.stageModels)[stage];
@@ -247,7 +251,7 @@ export async function checkSpend(user) {
 export const newId = () => crypto.randomBytes(9).toString("base64url");
 
 // Rough cost of one video before it's made: slide planning (Opus) dominates; longer narration
-// means bigger prompts and more slides. Transcription is added if AssemblyAI is chosen.
+// means bigger prompts and more slides. Transcription is added if Google Speech-to-Text is chosen.
 export const DEFAULT_COST_MODEL = { base: 0.46, perMin: 0.039, n: 0, source: "default" };
 
 // Learns cost = base + perMin × minutes from finished videos (Claude cost only; transcription is added separately
@@ -283,9 +287,9 @@ export async function costModel() {
 export function estimateVideoCost(s, durationSec, model = DEFAULT_COST_MODEL) {
   const min = Math.max(0.5, (Number(durationSec) || 300) / 60);
   let usd = model.base + model.perMin * min;  // Claude: planning, fixes, review rounds, math pass, frame check
-  if (s.asrProvider === "assemblyai") {
-    const tp = s.transcriptionPrices || {};
-    usd += (min / 60) * ((tp.perHour?.["universal-3-5-pro"] ?? 0.21) + (tp.keytermsPerHour ?? 0.05));
+  if (s.asrProvider === "google") {
+    const sp = s.speechPrices || {};
+    usd += min * (sp[s.googleSpeech?.model || "chirp_3"] ?? sp.chirp_3 ?? 0.016);
   }
   return Math.ceil(usd * 100) / 100;
 }

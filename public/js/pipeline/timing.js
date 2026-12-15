@@ -46,7 +46,7 @@ export async function buildTimes({ spec, chunks, samples, transcribe, onProgress
     if (!ch) { times.push(times.length ? times.at(-1) + 2 : 0); continue; }
     const text = ch.caption ?? ch.text ?? "";
     if (!b.start.phrase || startsWithScore(text, b.start.phrase) >= 0.67) { times.push(ch.start - 0.3); continue; }
-    // With word timings (AssemblyAI), find the phrase's first word directly.
+    // With word timings (Google Speech-to-Text), find the phrase's first word directly.
     if (ch.words?.length) {
       const at = wordIndexOf(ch.words, b.start.phrase);
       if (at >= 0) { times.push(ch.words[at].s - 0.2); continue; }
@@ -98,7 +98,7 @@ export function buildCaptions(chunks) {
     const text = String(ch.caption ?? ch.text ?? "").replace(/\s+/g, " ").trim();
     if (!/[A-Za-z0-9]/.test(text)) continue; // nothing to read (empty, or punctuation left after a cut)
     const pieces = splitCaption(text, 140);
-    // Word timings (AssemblyAI) give exact caption times, as long as the caption text wasn't edited.
+    // Word timings (Google Speech-to-Text) give exact caption times, as long as the caption text wasn't edited.
     const tokenWord = []; // which timed word each normalised token came from
     (ch.words || []).forEach((w, i) => { if (Number.isFinite(w?.s) && Number.isFinite(w?.e)) norm(w.w).forEach(() => tokenWord.push(i)); });
     if (tokenWord.length && norm(text).join(" ") === norm(ch.words.map((w) => w.w).join(" ")).join(" ")) {

@@ -9,7 +9,7 @@ People sign in with email and a password. Admins manage users, API keys and spen
 | Step | Where it runs | Cost |
 | --- | --- | --- |
 | 1. Upload narration (M4A/MP3/WAV), title, stream, optional script, tipsheet and notes | Browser | free |
-| 2. Transcribe: **in-browser Whisper** (free, audio stays local) **or AssemblyAI** (metered, word-level timing). Chosen in Settings | Browser, or AssemblyAI via the site | free, or about $0.02 per 5-minute video |
+| 2. Transcribe: **in-browser Whisper** (free, audio stays local) **or Google Cloud Speech-to-Text** (Chirp 3, metered, word-level timing). Chosen in Settings | Browser, or Google via the site | free, or about $0.08 per 5-minute video |
 | 3. Math pass: spoken math to LaTeX, flag ambiguities and slips | Claude Haiku (or Gemini Hydrogen) via the site | < $0.01 |
 | 4. **Checkpoint A**: you fix the transcript and the math | Browser | free |
 | 5. Slide planning: writes a slide *spec* (JSON), not code | Claude Opus (or Gemini Carbon) via the site | ~$0.30–$0.60 |
@@ -20,7 +20,7 @@ People sign in with email and a password. Admins manage users, API keys and spen
 | 10. Audio: highpass, loudnorm to −16 LUFS, fades, AAC, outro audio | Browser (ffmpeg.wasm) | free |
 | 11. Final check of key frames against the narration | Claude Haiku via the site | < $0.01 |
 
-**Privacy.** With in-browser Whisper, the audio and the finished MP4 never leave the user's computer. With AssemblyAI, the audio is uploaded through the site to AssemblyAI (a US company) for transcription; the site then deletes the transcript at AssemblyAI and its own temporary copy. Either way, the finished MP4 stays on the user's computer; they're kept in the browser's IndexedDB. The server stores only accounts, settings, the transcript text, the slide spec and usage records (in Netlify Blobs). API keys are encrypted (AES-256-GCM) and never sent to a browser.
+**Privacy.** With in-browser Whisper, the audio and the finished MP4 never leave the user's computer. With Google Cloud Speech-to-Text, the browser cuts the narration into pieces under a minute and uploads them through the site to Google's Recognize API in the chosen location (`us`, `eu`, or a region such as `northamerica-northeast1` in Montréal). Google doesn't keep audio sent to Recognize unless the Cloud project has opted in to data logging; the site deletes its own temporary copy as soon as the transcript is back. Either way, the finished MP4 stays on the user's computer; they're kept in the browser's IndexedDB. The server stores only accounts, settings, the transcript text, the slide spec and usage records (in Netlify Blobs). API keys are encrypted (AES-256-GCM) and never sent to a browser.
 
 **Claude calls.** The browser queues each call at `/api/claude/start`. A Netlify *background function* makes the call (it can run up to 15 minutes), records token usage and cost, and the browser polls for the reply. Spending caps are checked before every call.
 
@@ -52,35 +52,36 @@ Each has its own key under **API keys** (a Gemini key comes from Google AI Studi
 
 ## API key problems
 
-Every new key is checked with its service when it's added, and a key the service rejects can't be saved. If a key later turns out to be invalid, expired or missing a permission (Claude, Gemini, AssemblyAI or ElevenLabs), the site:
+Every new key is checked with its service when it's added, and a key the service rejects can't be saved. If a key later turns out to be invalid, expired or missing a permission (Claude, Gemini, Google Speech-to-Text or ElevenLabs), the site:
 
 - shows a pop-up explaining that the key isn't working; people who aren't admins are asked to **contact their manager** so the key can be replaced, and admins get a link to **API keys**;
 - flags the key as *Expired*, *Invalid* or *Missing permission* on the API keys page, with a banner, and stops further calls with that key straight away (nothing is charged);
 - lets the admin press **Test** to re-check a key; adding a new key for that service makes it active automatically.
 
-## Transcription: Whisper or AssemblyAI
+## Transcription: Whisper or Google Cloud Speech-to-Text
 
 Admins choose under **Settings → Transcription**:
 
 - **In-browser Whisper** (default): free, private, but downloads a ~250 MB model the first time and times slides from pauses in the audio.
-- **AssemblyAI**: metered per hour of audio (Universal-3.5 Pro $0.21/hr plus $0.05/hr for key terms, editable in Settings). It returns a time for every word, so slides and captions line up exactly. Words from the video's title, script, tipsheet and notes are sent as key terms to improve recognition. Add an AssemblyAI key under **API keys** first. Transcription costs show on the Usage page as the `transcribe` stage, count toward the caps, and appear in the live cost.
+- **Google Cloud Speech-to-Text** (API v2, Chirp 3): metered by the second at $0.016 a minute (editable in Settings; Google's first 60 minutes a month are free, which the site doesn't count). The browser splits the narration at quiet points into pieces of at most 55 seconds (Recognize takes under a minute per request) and sends each as 16 kHz mono WAV; the server transcribes three at a time and puts the word times back on the recording's timeline. It returns a time for every word, so slides and captions line up exactly. Words from the video's title, script, tipsheet and notes are sent as speech-adaptation phrases to improve recognition. Model, location and language are set under **Settings → Transcription**. Transcription costs show on the Usage page as the `transcribe` stage (`google/chirp_3`), count toward the caps, and appear in the live cost.
+  - **Key:** Google Speech-to-Text needs a service account, not an AI Studio key. In Google Cloud: pick a project with billing, enable the **Cloud Speech-to-Text API**, create a service account with the **Cloud Speech Client** role, add a **JSON key**, and paste or choose that file under **API keys → Google Cloud Speech-to-Text**. The site checks it by transcribing one second of silence. A site that was set to AssemblyAI moves to Google automatically (AssemblyAI was removed in December 2026).
 
 ## Approval
 
 **Settings → Approval** decides whether an admin must approve a video before it can spend anything:
 
 - **No approval needed** (default).
-- **Approval when the estimate is over $X**: the site estimates each video's cost from the narration length. It starts at about $0.46 plus $0.04 a minute (plus transcription if AssemblyAI is on) and learns from the real Claude cost of every finished video: a straight-line fit of cost against minutes, blended with the starting formula until there are enough videos (weight n/(n+5)). **Usage → Cost estimates** shows the current formula and estimated-versus-actual for recent videos. Each video records the estimate it was given.
+- **Approval when the estimate is over $X**: the site estimates each video's cost from the narration length. It starts at about $0.46 plus $0.04 a minute (plus transcription if Google Speech-to-Text is on) and learns from the real Claude cost of every finished video: a straight-line fit of cost against minutes, blended with the starting formula until there are enough videos (weight n/(n+5)). **Usage → Cost estimates** shows the current formula and estimated-versus-actual for recent videos. Each video records the estimate it was given.
 - **Every video needs approval.**
 
-Waiting videos appear under **Approvals** (with a count in the menu). An admin approves with a budget for that video (suggested at 1.5 times the estimate; blank means no per-video limit) or declines with a note the person sees. The server blocks every Claude and AssemblyAI call for a video that is waiting, declined, or over its approved budget, and budgets can be raised afterwards. Admins' own videos are approved automatically.
+Waiting videos appear under **Approvals** (with a count in the menu). An admin approves with a budget for that video (suggested at 1.5 times the estimate; blank means no per-video limit) or declines with a note the person sees. The server blocks every AI and transcription call for a video that is waiting, declined, or over its approved budget, and budgets can be raised afterwards. Admins' own videos are approved automatically.
 
 ## Audio clean-up and AI voice
 
 Every video page from Checkpoint A on has an **Audio** card:
 
 - **Enhance audio** (on by default; set per video, also on New video). When the video is rendered, the narration goes through noise reduction, a hum notch, a gentle voice EQ, a de-esser and light compression before the usual loudness normalisation. **Compare before and after** plays the same 12 seconds both ways.
-- **False starts.** The site finds places where the narrator stopped and restarted ("look at the, look at the right hand end…"): repeated phrases, repeated small words, half words, and restarts the transcript check (Haiku) flags. Each one has **Listen** (now vs. with the cut), **Cut** and **Keep**, plus **Cut all**. A cut removes only that audio, at the quietest point, and the captions and timings follow. With AssemblyAI word timings the cut is exact; with in-browser Whisper the position is estimated from pauses, so listen first. This works without ElevenLabs.
+- **False starts.** The site finds places where the narrator stopped and restarted ("look at the, look at the right hand end…"): repeated phrases, repeated small words, half words, and restarts the transcript check (Haiku) flags. Each one has **Listen** (now vs. with the cut), **Cut** and **Keep**, plus **Cut all**. A cut removes only that audio, at the quietest point, and the captions and timings follow. With Google Speech-to-Text word timings the cut is exact; with in-browser Whisper the position is estimated from pauses, so listen first. This works without ElevenLabs.
 
 **AI voice (optional, per person).** On the **Voice** page each person can turn on an ElevenLabs Instant Voice Clone of their own voice. It's off until they turn it on. They read the built-in sample script (about 4 minutes, same mic and room as their narrations), upload it, and confirm consent. The sample goes to ElevenLabs once and isn't kept on the site. Then a **Fix a line with your AI voice** panel appears on their videos: pick a line, type what it should say, hear three takes (about a cent each), and choose one. The take is level-matched and spliced in at the pauses around the line, and later timings shift to fit. They can change stability, similarity, style and speed, try a sentence, replace the sample, or delete the voice (which removes it at ElevenLabs).
 
