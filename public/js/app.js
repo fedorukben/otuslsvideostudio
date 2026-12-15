@@ -667,6 +667,8 @@ async function approvalsView() {
     always: "Every video needs approval." }[s.approvalMode || "none"];
   const mins = (j) => (j.durationSec ? `${(j.durationSec / 60).toFixed(1)} min` : "—");
   const suggest = (j) => Math.ceil((j.approval.estimateUsd || 0.5) * 1.5 * 100) / 100;
+  // The person may have moved to another page while this loaded.
+  if (!document.getElementById("ap")) return;
   document.getElementById("ap").outerHTML = `
     <p class="muted">${mode} <a href="#/admin/settings">Change in Settings</a>. Admins' own videos are approved automatically.</p>
     <h2>Waiting (${pending.length})</h2>
@@ -714,6 +716,8 @@ async function usageView() {
   const u = await api("GET", `/api/admin/usage?month=${month}`);
   const pct = u.capUsd ? Math.min(100, (u.totalUsd / u.capUsd) * 100) : 0;
   const months = [...Array(12)].map((_, i) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - i); return d.toISOString().slice(0, 7); });
+  // The person may have moved to another page while this loaded.
+  if (!document.getElementById("u")) return;
   document.getElementById("u").outerHTML = `
     <div class="actions" style="margin:0 0 8px"><label style="margin:0">Month</label>
       <select id="month" style="width:auto">${months.map((m) => `<option ${m === month ? "selected" : ""}>${m}</option>`).join("")}</select>
@@ -758,6 +762,8 @@ async function usersView() {
   $app.innerHTML = `<div class="eyebrow">Admin</div><h1>Users</h1><div id="u">${loading("Loading people")}</div>`;
   const { users } = await api("GET", "/api/admin/users");
   const lim = (v) => (v == null ? "" : v);
+  // The person may have moved to another page while this loaded.
+  if (!document.getElementById("u")) return;
   document.getElementById("u").outerHTML = `
     <table><thead><tr><th>Person</th><th>Role</th><th>Monthly $ limit</th><th>Monthly video limit</th><th>Active</th><th>Last sign-in</th><th></th></tr></thead><tbody>
     ${users.map((u) => `<tr data-email="${esc(u.email)}"><td><b>${esc(u.name)}</b><br><span class="small muted">${esc(u.email)}</span></td>
@@ -826,6 +832,8 @@ async function keysView() {
         : provider === "elevenlabs" ? "No key yet. Needed only for the optional Voice feature. Give the key two permissions: Text to Speech (Access) and Voices (Write); leave the rest off and don't restrict it by IP."
         : "No key yet. Needed only if Settings → Transcription is set to Chirp. In Google Cloud: enable the Cloud Speech-to-Text API on a project with billing, create a service account with the Cloud Speech Client role, add a JSON key, and paste that file here."}</td></tr>`}</tbody></table>`;
   };
+  // The person may have moved to another page while this loaded.
+  if (!document.getElementById("k")) return;
   document.getElementById("k").outerHTML = `
     <p class="muted">Keys are encrypted on the server and never sent to anyone's browser. Every call uses the active key for its service and is metered on the Usage page. New keys are checked with the service when you add them; <b>Test</b> checks one again.</p>
     ${broken.map((k) => `<div class="err"><b>The active ${esc(NAMES[k.provider])} key ${k.problem.reason === "expired" ? "has expired" : k.problem.reason === "permissions" ? "is missing a permission" : "isn't valid"}</b> (found ${when(k.problem.at)}). People using it are being asked to contact their manager. Add a new key below (it takes over automatically), or press Test once it's fixed.</div>`).join("")}
@@ -891,6 +899,8 @@ async function settingsView() {
   const { settings: s } = await api("GET", "/api/admin/settings");
   const stages = [["estimate", "Cost estimate (at the start)"], ["math-pass", "Math pass (spoken math → LaTeX)"], ["plan", "Slide planning"], ["fix", "Automatic spec fixes"],
     ["revise", "Applying review comments"], ["frame-check", "Final frame check"]];
+  // The person may have moved to another page while this loaded.
+  if (!document.getElementById("s")) return;
   document.getElementById("s").outerHTML = `<form id="f">
     <div class="card"><h3>Spending</h3><div class="grid g3">
       <label>Monthly cap for the whole site (USD) <span class="muted">(blank = no cap)</span><input name="monthlyCapUsd" type="number" min="0" step="1" value="${s.monthlyCapUsd ?? ""}"></label>

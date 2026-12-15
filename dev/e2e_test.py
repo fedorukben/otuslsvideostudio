@@ -22,6 +22,8 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     ctx = b.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=True)
     ctx.add_init_script(MOCK)
+    if os.environ.get("NO_WEBCODECS_DECODE"):  # act like a browser whose WebCodecs can't decode the outro
+        ctx.add_init_script("VideoDecoder.isConfigSupported = async () => ({ supported: false });")
     pg = ctx.new_page()
     errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))

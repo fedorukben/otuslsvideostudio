@@ -15,11 +15,51 @@ async function pickCodec() {
     for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42e028"]) {
       for (const hardwareAcceleration of ["prefer-hardware", "prefer-software", "no-preference"]) {
         const cfg = { codec, width: W, height: H, bitrate: 6_000_000, framerate: FPS, hardwareAcceleration, latencyMode, avc: { format: "avc" } };
-        try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch {}
+        try { if ((await VideoEncoder.isConfigSupported(cfg)).supported && (await encodesOneFrame(cfg))) return cfg; } catch {}
       }
     }
   }
   throw new Error("This browser can't encode H.264 video at 1080p. Please use an up-to-date Chrome or Edge.");
+}
+
+// Some browsers (Firefox on Windows) say a setting is supported, then fail with "The given encoding is not
+// supported" once encoding starts. So each candidate has to actually encode one frame before we use it.
+async function encodesOneFrame(cfg) {
+  let ok = false, failed = false;
+  const enc = new VideoEncoder({ output: () => { ok = true; }, error: () => { failed = true; } });
+  try {
+    enc.configure(cfg);
+    const cv = new OffscreenCanvas(W, H);
+    const c = cv.getContext("2d"); c.fillStyle = "#003C71"; c.fillRect(0, 0, W, H);
+    const f = new VideoFrame(cv, { timestamp: 0, duration: Math.round(1e6 / FPS) });
+    enc.encode(f, { keyFrame: true });
+    f.close();
+    await Promise.race([enc.flush(), new Promise((r) => setTimeout(r, 5000))]);
+  } catch { failed = true; }
+  try { enc.close(); } catch {}
+  return ok && !failed;
+}
+
+// Fallback for the outro when this browser's WebCodecs can't decode it: play it in a hidden <video>
+// and seek to each frame's time.
+async function outroElement(url) {
+  const v = document.createElement("video");
+  v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+  await new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error("The outro clip couldn't be loaded")), 20000);
+    v.onloadeddata = () => { clearTimeout(t); res(); };
+    v.onerror = () => { clearTimeout(t); rej(new Error("The outro clip couldn't be played in this browser")); };
+  });
+  return {
+    async drawAt(ctx, sec) {
+      const target = Math.min(sec, Math.max(0, v.duration - 0.02));
+      if (Math.abs(v.currentTime - target) > 0.001) {
+        await new Promise((res) => { const t = setTimeout(res, 3000); v.onseeked = () => { clearTimeout(t); res(); }; v.currentTime = target; });
+      }
+      ctx.drawImage(v, 0, 0, W, H);
+    },
+    close() { v.removeAttribute("src"); v.load(); },
+  };
 }
 
 let mp4boxP = null;
@@ -83,7 +123,9 @@ async function openOutro(url) {
         output: (f) => { queue.push(f); wake?.(); },
         error: (e) => { err = e; wake?.(); },
       });
-      dec.configure({ codec: track.codec, codedWidth: track.video.width, codedHeight: track.video.height, description });
+      const dcfg = { codec: track.codec, codedWidth: track.video.width, codedHeight: track.video.height, description };
+      if (!(await VideoDecoder.isConfigSupported(dcfg).catch(() => ({ supported: false }))).supported) throw new Error(`This browser can't decode ${track.codec}`);
+      dec.configure(dcfg);
       let i = 0;
       const feed = () => {
         while (i < samples.length && dec.decodeQueueSize < 6 && queue.length < 8) {
@@ -201,16 +243,27 @@ export async function encodeVideo({ builds, times, captions, duration, outroUrl,
   }
   if (outro) {
     // Resample the outro to 30 fps: each output frame shows the latest decoded frame at that time.
-    const it = outro.frames();
-    let cur = (await it.next()).value, nxt = (await it.next()).value;
+    // If this browser can't decode it with WebCodecs, switch to a hidden <video> for the rest.
+    let it = null, cur = null, nxt = null, el = null;
+    try { it = outro.frames(); cur = (await it.next()).value; nxt = (await it.next()).value; }
+    catch (e) { console.warn("Outro: WebCodecs can't decode it here; using a video element", e); it = null; }
     for (let k = 0; k < outroFrames; k++) {
       const tUs = (k * 1e6) / FPS;
-      while (nxt && nxt.timestamp <= tUs + 1000) { cur?.close(); cur = nxt; nxt = (await it.next()).value; }
-      if (cur) ctx.drawImage(cur, 0, 0, W, H);
+      if (it) {
+        try {
+          while (nxt && nxt.timestamp <= tUs + 1000) { cur?.close(); cur = nxt; nxt = (await it.next()).value; }
+          if (cur) ctx.drawImage(cur, 0, 0, W, H);
+        } catch (e) {
+          console.warn("Outro: decoding stopped; using a video element", e);
+          try { cur?.close(); nxt?.close(); } catch {}
+          it = cur = nxt = null;
+        }
+      }
+      if (!it) { el ||= await outroElement(outroUrl); await el.drawAt(ctx, k / FPS); }
       await encodeFrame(lessonFrames + k);
     }
-    cur?.close(); nxt?.close();
-    for await (const f of it) f.close();
+    if (it) { cur?.close(); nxt?.close(); for await (const f of it) f.close(); }
+    el?.close();
   }
   await enc.flush();
   enc.close();
