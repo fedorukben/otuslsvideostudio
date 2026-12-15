@@ -838,7 +838,7 @@ async function keysView() {
       t.innerHTML = loading("Checking the key");
       try {
         const r = await api("POST", `/api/admin/keys/${id}/test`, {});
-        if (r.ok === true) { keysView(); return; }
+        if (r.ok === true) { await keysView(); document.getElementById("t").innerHTML = `<div class="okmsg">${esc(r.message)}</div>`; return; }
         t.innerHTML = `<div class="${r.ok === false ? "err" : "warn"}">${esc(r.message)}</div>`;
       } catch (e) { showErr(t, e); }
       ev.target.disabled = false;

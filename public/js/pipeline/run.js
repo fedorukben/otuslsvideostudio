@@ -54,6 +54,7 @@ export async function analyse(job, ui, asrModel, asrProvider = "browser") {
       onStatus: ((last) => (st) => { const t = `Transcribing with Google Speech-to-Text (${st === "running" ? "working" : st})`; if (t !== last) { last = t; ui.step(t); } })(""),
     });
     if (!r.words?.length) throw new Error("Google Speech-to-Text didn't find any speech in the recording.");
+    if (r.note) ui.warn(r.note);
     chunks = chunksFromWords(r.words);
   } else {
     chunks = speechChunks(samples);

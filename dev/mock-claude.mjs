@@ -62,6 +62,10 @@ async function mockGoogleSpeech(url, init = {}) {
     const seconds = Math.max(0, (bytes.length - 44) / 32000);
     googleCalls.push({ kind: "recognize", path: u.pathname, model: body.config.model, words: body.config.features?.enableWordTimeOffsets,
       phrases: body.config.adaptation?.phraseSets?.[0]?.inlinePhraseSet?.phrases?.length || 0, seconds });
+    // A project where chirp_3 in "us" isn't found (only when there is real audio, as with Google).
+    if (/nous/.test(init.headers?.authorization || "") && body.config.model === "chirp_3" && u.pathname.includes("/locations/us/") && seconds > 1.5) {
+      return j({ error: { code: 404, message: "Requested entity was not found.", status: "NOT_FOUND" } }, 404);
+    }
     if (/noperm/.test(init.headers?.authorization || "")) return j({ error: { code: 403, status: "PERMISSION_DENIED", message: "Permission 'speech.recognizers.recognize' denied" } }, 403);
     // Each piece gets the fixture's words timed from its own start, as Google does; the site adds the piece's offset.
     const from = 0;

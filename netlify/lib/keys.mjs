@@ -1,7 +1,8 @@
 // API key health: spots a key that is invalid, expired or missing permissions, flags it for admins,
 // and gives the person a clear message (non-admins are asked to contact their manager).
 import { getSettings, saveSettings, users, emailKey, nowIso, json, activeKey } from "./lib.mjs";
-import { parseServiceAccount, accessToken, recognize, silentWavB64 } from "./google-speech.mjs";
+import { parseServiceAccount, accessToken, recognize, FALLBACKS } from "./google-speech.mjs";
+import { SPEECH_SAMPLE_WAV_B64 } from "./speech-sample.mjs";
 
 export const PROVIDER_NAMES = {
   anthropic: "Anthropic (Claude)", gemini: "Google Gemini", googlestt: "Google Cloud Speech-to-Text", elevenlabs: "ElevenLabs",
@@ -129,22 +130,18 @@ async function testGoogleSpeech(json, fetcher) {
     }
     const cfg = (await getSettings()).googleSpeech;
     const tryOne = async (c) => {
-      const r = await recognize({ sa, token: tok.token, cfg: c, contentB64: silentWavB64(1), fetcher });
+      const r = await recognize({ sa, token: tok.token, cfg: c, contentB64: SPEECH_SAMPLE_WAV_B64, fetcher });
       return { ok: r.ok, status: r.status, text: r.ok ? "" : await r.text() };
     };
     const first = await tryOne(cfg);
-    if (first.ok) return { ok: true, models: [cfg.model] };
+    if (first.ok) return { ok: true, models: [cfg.model], detail: `Transcribed a test clip with ${cfg.model} in ${cfg.location}.` };
     const reason = keyProblem("googlestt", first.status, first.text);
     if (reason) return { ok: false, reason, detail: first.text.slice(0, 300) };
     // The key signs in, but this model/location doesn't work for the project. Find combinations that do.
-    const tries = [["chirp_3", "us"], ["chirp_3", "eu"], ["chirp_2", "us"], ["chirp_3", "northamerica-northeast1"], ["chirp_2", "europe-west4"], ["long", "global"]]
-      .filter(([m, l]) => !(m === cfg.model && l === cfg.location));
-    const works = [];
-    for (const [model, location] of tries) {
-      const t = await tryOne({ ...cfg, model, location });
-      if (t.ok) works.push(`${model} in ${location}`);
-      if (works.length >= 3) break;
-    }
+    // (Uses a clip with real speech: Google can answer silence without running the model at all.)
+    const tries = FALLBACKS.filter(([m, l]) => !(m === cfg.model && l === cfg.location));
+    const results = await Promise.all(tries.map(([model, location]) => tryOne({ ...cfg, model, location }).catch(() => ({ ok: false }))));
+    const works = tries.filter((_, i) => results[i].ok).map(([m, l]) => `${m} in ${l}`);
     const why = (() => { try { return JSON.parse(first.text).error.message; } catch { return first.text.slice(0, 200); } })();
     return { ok: null, detail: `Google said "${why}" (${first.status}) for ${cfg.model} in ${cfg.location}. ` +
       (works.length ? `These work for this project: ${works.join("; ")}. Set Settings → Transcription → Model and Location to one of them, save, and press Test again.`

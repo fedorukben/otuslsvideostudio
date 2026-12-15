@@ -84,3 +84,6 @@ export function silentWavB64(seconds = 1, sr = 16000) {
   b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
   return b.toString("base64");
 }
+
+// Model/location pairs to fall back on when Google says the configured one isn't found for a project.
+export const FALLBACKS = [["chirp_3", "us"], ["chirp_3", "us-central1"], ["chirp_2", "us-central1"], ["chirp_3", "eu"], ["long", "us"], ["long", "global"]];

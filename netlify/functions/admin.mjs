@@ -102,7 +102,7 @@ export default async (req) => {
         if (t.ok === false) target.problem = { reason: t.reason, at: nowIso(), detail: t.detail };
         await saveSettings(s);
         return json({ ok: t.ok, reason: t.reason || null, models: t.models || null,
-          message: t.ok === true ? "The key works." : t.ok === false ? keyMessage(target.provider, t.reason, true) : target.provider === "googlestt" && t.detail ? t.detail : `Couldn't reach ${PROVIDER_NAMES[target.provider]} to check it (${t.detail || "unknown error"}).` });
+          message: t.ok === true ? `The key works. ${t.detail || ""}`.trim() : t.ok === false ? keyMessage(target.provider, t.reason, true) : target.provider === "googlestt" && t.detail ? t.detail : `Couldn't reach ${PROVIDER_NAMES[target.provider]} to check it (${t.detail || "unknown error"}).` });
       }
       if (req.method === "PATCH" && id) {
         const b = await body(req);

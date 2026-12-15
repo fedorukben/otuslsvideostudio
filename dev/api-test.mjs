@@ -272,6 +272,20 @@ ok(gtr.words.every((w, i) => i === 0 || w.s >= gtr.words[i - 1].s), "words in ti
 ok(Math.abs(gtr.costUsd - (70 / 60) * 0.016) < 1e-9 && gtr.model === "chirp_3", `billed per second at $0.016/min ($${gtr.costUsd.toFixed(5)})`);
 const gusage = await call("GET", "/api/admin/usage");
 ok(JSON.stringify(gusage).includes("google/chirp_3"), "Speech-to-Text usage metered as google/chirp_3");
+// A project where chirp_3 in "us" isn't found: Test says what works, and transcription falls back.
+const nk = await call("POST", "/api/admin/keys", { provider: "googlestt", label: "nous", key: sa("nous@tlc-speech.iam.gserviceaccount.com") });
+const nkey = (await call("GET", "/api/admin/keys")).keys.find((x) => x.label === "nous");
+await call("PATCH", `/api/admin/keys/${nkey.id}`, { active: true });
+const nt = await call("POST", `/api/admin/keys/${nkey.id}/test`, {});
+ok(nt.ok === null && /chirp_3 in us-central1/.test(nt.message), "Test lists the model/location that work: " + nt.message.slice(0, 120));
+await call("PUT", "/api/admin/settings", { asrProvider: "google" });
+const fst = await call("POST", "/api/transcribe/start", { jobId: sj.id, parts: 1, pieces: [{ start: 0, end: 30 }], durationSec: 30, keyterms: ["recurrence"] });
+await call("POST", "/api/transcribe/part", { id: fst.id, n: 0, data: wav(30) });
+await call("POST", "/api/transcribe/run", { id: fst.id });
+let ftr;
+for (let i = 0; i < 100; i++) { ftr = await call("GET", "/api/transcribe/result?id=" + fst.id); if (ftr.status === "done" || ftr.status === "error") break; await new Promise((r) => setTimeout(r, 50)); }
+ok(ftr.status === "done" && ftr.location === "us-central1" && /couldn't find/.test(ftr.note || ""), "transcription falls back to a model/location that works: " + (ftr.error || ftr.note));
+
 await call("PUT", "/api/admin/settings", { asrProvider: "browser" });
 
 console.log("\nALL API TESTS PASSED");
