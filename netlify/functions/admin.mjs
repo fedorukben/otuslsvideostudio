@@ -85,7 +85,7 @@ export default async (req) => {
         const current = s.keys.find((x) => x.provider === provider && x.active);
         const takeOver = !current || !!current.problem;
         if (takeOver) s.keys.forEach((x) => { if (x.provider === provider) x.active = false; });
-        const k = { id: newId(), provider, label: b.label || { googlestt: "Speech-to-Text key", elevenlabs: "ElevenLabs key", gemini: "Gemini key" }[provider] || "Anthropic key",
+        const k = { id: newId(), provider, label: b.label || { googlestt: "Chirp key", elevenlabs: "ElevenLabs key", gemini: "Gemini key" }[provider] || "Anthropic key",
           // A service account key is shown by its account and project rather than its last characters.
           last4: sa ? sa.private_key_id?.slice(-4) || "" : key.slice(-4), ...(sa ? { account: sa.client_email, project: sa.project_id } : {}),
           enc: encrypt(sa ? JSON.stringify(sa) : key), active: takeOver,
@@ -171,13 +171,13 @@ export default async (req) => {
         if (typeof b.asrModel === "string" && b.asrModel) s.asrModel = b.asrModel;
         if (["browser", "google"].includes(b.asrProvider)) s.asrProvider = b.asrProvider;
         if (b.speechPrices && typeof b.speechPrices === "object") {
-          if (Object.values(b.speechPrices).some((v) => typeof v !== "number" || v < 0)) return bad("Speech-to-Text prices must be numbers (USD per minute of audio)");
+          if (Object.values(b.speechPrices).some((v) => typeof v !== "number" || v < 0)) return bad("Chirp prices must be numbers (USD per minute of audio)");
           s.speechPrices = b.speechPrices;
         }
         if (b.googleSpeech && typeof b.googleSpeech === "object") {
           const g = b.googleSpeech, clean = (v, re) => (typeof v === "string" && re.test(v.trim()) ? v.trim() : null);
           const model = clean(g.model, /^[a-z0-9_]{2,40}$/), location = clean(g.location, /^[a-z0-9-]{2,40}$/), language = clean(g.language, /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/);
-          if (!model || !location || !language) return bad("Speech-to-Text needs a model (like chirp_3), a location (like us) and a language (like en-US)");
+          if (!model || !location || !language) return bad("Chirp needs a model (like chirp_3), a location (like us) and a language (like en-US)");
           s.googleSpeech = { model, location, language };
         }
         if (typeof b.showCost === "boolean") s.showCost = b.showCost;

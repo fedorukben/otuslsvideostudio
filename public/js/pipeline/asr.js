@@ -24,7 +24,7 @@ export async function loadASR(modelId = "Xenova/whisper-small.en", onProgress) {
       catch (e2) {
         if (!isCancelled(e2)) throw e2;
         throw new Error("The speech model couldn't be downloaded (the download kept getting cut off). Check the internet connection, " +
-          "turn off private browsing if it's on, and try again; or ask an admin to switch transcription to Google Speech-to-Text.");
+          "turn off private browsing if it's on, and try again; or ask an admin to switch transcription to Chirp.");
       }
     }
   })();
@@ -94,7 +94,7 @@ const isAbort = (e) => /abort/i.test(String(e?.message || e));
 function engineError(e) {
   if (!isAbort(e)) return e;
   return new Error("The in-browser speech model crashed while loading (often this browser running out of memory). Reload the page and try again; " +
-    "if it happens again, pick a smaller Whisper model in Settings, try Chrome or Edge, or ask an admin to switch transcription to Google Speech-to-Text.");
+    "if it happens again, pick a smaller Whisper model in Settings, try Chrome or Edge, or ask an admin to switch transcription to Chirp.");
 }
 
 // ---------- Google Cloud Speech-to-Text (metered, through the site) ----------

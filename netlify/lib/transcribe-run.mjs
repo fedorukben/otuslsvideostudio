@@ -22,7 +22,7 @@ export async function runTranscription(id) {
   try {
     const s = await getSettings();
     const key = activeKey(s, "googlestt");
-    if (!key) throw new Error("No active Google Cloud Speech-to-Text key");
+    if (!key) throw new Error("No active Chirp key");
     const sa = parseServiceAccount(decrypt(key.enc));
     let cfg = s.googleSpeech;
     let fallback = null; // set if Google can't find the configured model/location and another one works
@@ -62,11 +62,11 @@ export async function runTranscription(id) {
           const c = await fallback;
           if (c) { cfg = c; continue; }
         }
-        if (resp.status === 404) throw new Error(`Google Speech-to-Text answered "not found" for ${s.googleSpeech.model} in ${s.googleSpeech.location}, and for every other model and location tried, ` +
-          `on project ${sa.project_id}. Check in Google Cloud that the Speech-to-Text API is enabled on that project, or switch transcription to Whisper in Settings.`);
+        if (resp.status === 404) throw new Error(`Chirp answered "not found" for ${s.googleSpeech.model} in ${s.googleSpeech.location}, and for every other model and location tried, ` +
+          `on project ${sa.project_id}. Check in Google Cloud that the Cloud Speech-to-Text API is enabled on that project, or switch transcription to Whisper in Settings.`);
         if ((resp.status === 429 || resp.status >= 500) && attempt < 3) { await wait(2000 * (attempt + 1)); continue; }
-        if (resp.status === 400) throw new Error(`Google Speech-to-Text rejected the request: ${t.slice(0, 300)}`);
-        throw new Error(`Google Speech-to-Text failed (${resp.status}): ${t.slice(0, 300)}`);
+        if (resp.status === 400) throw new Error(`Chirp rejected the request: ${t.slice(0, 300)}`);
+        throw new Error(`Chirp failed (${resp.status}): ${t.slice(0, 300)}`);
       }
     };
     let next = 0;

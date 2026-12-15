@@ -5,7 +5,7 @@ import { parseServiceAccount, accessToken, recognize, FALLBACKS } from "./google
 import { SPEECH_SAMPLE_WAV_B64 } from "./speech-sample.mjs";
 
 export const PROVIDER_NAMES = {
-  anthropic: "Anthropic (Claude)", gemini: "Google Gemini", googlestt: "Google Cloud Speech-to-Text", elevenlabs: "ElevenLabs",
+  anthropic: "Anthropic (Claude)", gemini: "Google Gemini", googlestt: "Chirp", elevenlabs: "ElevenLabs",
 };
 
 // From a failed response, decide whether the key itself is the problem.
@@ -40,7 +40,7 @@ export function keyMessage(provider, reason, isAdmin) {
     : "isn't valid any more (it may have been revoked, or entered incorrectly)";
   const base = `The ${PROVIDER_NAMES[provider] || provider} API key this site uses ${what}, so this step couldn't run. Nothing was charged.`;
   const hint = provider === "googlestt" && reason === "permissions"
-    ? " In Google Cloud, check that the Speech-to-Text API is enabled, billing is on, and the service account has the Cloud Speech Client role." : "";
+    ? " In Google Cloud, check that the Cloud Speech-to-Text API is enabled, billing is on, and the service account has the Cloud Speech Client role." : "";
   return isAdmin
     ? `${base}${hint} Add a new key under Admin → API keys, or use Test there once it's fixed.`
     : `${base} Please contact your manager so they can replace the key, then try again.`;
@@ -145,7 +145,7 @@ async function testGoogleSpeech(json, fetcher) {
     const why = (() => { try { return JSON.parse(first.text).error.message; } catch { return first.text.slice(0, 200); } })();
     return { ok: null, detail: `Google said "${why}" (${first.status}) for ${cfg.model} in ${cfg.location}. ` +
       (works.length ? `These work for this project: ${works.join("; ")}. Set Settings → Transcription → Model and Location to one of them, save, and press Test again.`
-        : "No other model or location worked either, so check in Google Cloud that the Speech-to-Text API is enabled on this project.") };
+        : "No other model or location worked either, so check in Google Cloud that the Cloud Speech-to-Text API is enabled on this project.") };
   } catch (e) {
     return { ok: null, detail: String(e.message || e) };
   }

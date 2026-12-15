@@ -22,7 +22,7 @@ export default async (req) => {
       const blocked = approvalBlock(job);
       if (blocked) return bad(blocked, 403);
       const s = await getSettings();
-      if (!activeKey(s, "googlestt")) return bad("No Google Cloud Speech-to-Text key has been set up. Ask an admin to add one.", 503);
+      if (!activeKey(s, "googlestt")) return bad("No Chirp key has been set up. Ask an admin to add one.", 503);
       const keyBlock = keyBlockResponse(s, "googlestt", user);
       if (keyBlock) return keyBlock;
       const capMsg = await checkSpend(user);

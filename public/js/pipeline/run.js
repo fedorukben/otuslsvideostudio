@@ -47,13 +47,13 @@ export async function analyse(job, ui, asrModel, asrProvider = "browser") {
   const { samples, file, duration } = await audioFor(job);
   let chunks;
   if (asrProvider === "google") {
-    ui.step("Uploading your audio to Google Speech-to-Text");
+    ui.step("Uploading your audio to Chirp");
     const r = await transcribeRemote(job.id, samples, {
       durationSec: duration, keyterms: buildKeyterms(job),
       onProgress: (p) => ui.progress(p, "Uploading"),
-      onStatus: ((last) => (st) => { const t = `Transcribing with Google Speech-to-Text (${st === "running" ? "working" : st})`; if (t !== last) { last = t; ui.step(t); } })(""),
+      onStatus: ((last) => (st) => { const t = `Transcribing with Chirp (${st === "running" ? "working" : st})`; if (t !== last) { last = t; ui.step(t); } })(""),
     });
-    if (!r.words?.length) throw new Error("Google Speech-to-Text didn't find any speech in the recording.");
+    if (!r.words?.length) throw new Error("Chirp didn't find any speech in the recording.");
     if (r.note) ui.warn(r.note);
     chunks = chunksFromWords(r.words);
   } else {

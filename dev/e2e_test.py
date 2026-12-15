@@ -94,7 +94,7 @@ with sync_playwright() as p:
     pg.click("text=Counting with Recurrences"); pg.wait_for_selector("text=Your video is ready")
     assert pg.locator("text=Claude cost so far").count() == 0, "cost line should be hidden"
     print("cost hidden when the setting is off")
-    # ---- Google Speech-to-Text path: add a service account key, switch transcription, make a second video ----
+    # ---- Chirp path: add a service account key, switch transcription, make a second video ----
     pg.goto(BASE + "/#/admin/settings"); pg.wait_for_selector("text=Transcription")
     pg.check("input[name=showCost]"); pg.click("text=Save settings"); pg.wait_for_selector("text=Settings saved")
     pg.goto(BASE + "/#/admin/keys"); pg.wait_for_selector("text=Add a key")
@@ -107,7 +107,7 @@ with sync_playwright() as p:
     pg.check("input[name=asrProvider][value=google]"); pg.click("text=Save settings"); pg.wait_for_selector("text=Settings saved")
     pg.screenshot(path=f"{shots}/ui_12_settings_asr.png", full_page=True)
     pg.evaluate("window.__SVS_MOCK_ASR = null")  # make sure no in-browser ASR is used
-    pg.goto(BASE + "/#/new"); pg.wait_for_selector("text=sent to Google Cloud Speech-to-Text")
+    pg.goto(BASE + "/#/new"); pg.wait_for_selector("text=sent to Chirp")
     pg.fill("input[name=title]", "Counting with Recurrences (Google)"); pg.fill("input[name=eyebrow]", "Recurrence")
     pg.fill("textarea[name=script]", "Okay so today we count walls with dominoes. The recurrence is $a_n = a_{n-1} + a_{n-2}$.")
     pg.set_input_files("input[name=audio]", "dev/fixtures/test_voice7.m4a")

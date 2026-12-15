@@ -39,7 +39,7 @@ export default async (req) => {
       const keyBlock = keyBlockResponse(s, ai, user) || (s.asrProvider === "google" && keyBlockResponse(s, "googlestt", user));
       if (keyBlock) return keyBlock;
       if (s.asrProvider === "google" && !activeKey(s, "googlestt")) {
-        return bad("Transcription is set to Google Speech-to-Text, but no Google Cloud key has been added. Ask an admin to add one or switch back to in-browser Whisper.");
+        return bad("Transcription is set to Chirp, but no Chirp key has been added. Ask an admin to add one or switch back to in-browser Whisper.");
       }
       const lim = user.monthlyVideoLimit ?? s.defaultUserMonthlyVideoLimit;
       if (lim != null) {
