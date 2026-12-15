@@ -128,13 +128,27 @@ async function testGoogleSpeech(json, fetcher) {
       return reason ? { ok: false, reason, detail: String(tok.text).slice(0, 300) } : { ok: null, detail: `${tok.status}: ${String(tok.text).slice(0, 200)}` };
     }
     const cfg = (await getSettings()).googleSpeech;
-    const r = await recognize({ sa, token: tok.token, cfg, contentB64: silentWavB64(1), fetcher });
-    if (r.ok) return { ok: true, models: [cfg.model] };
-    const text = await r.text();
-    const reason = keyProblem("googlestt", r.status, text);
-    if (reason) return { ok: false, reason, detail: text.slice(0, 300) };
-    // 400/404: the key is fine but the model, location or language isn't; say so without blaming the key.
-    return { ok: null, detail: `${r.status}: ${text.slice(0, 200)} (check Settings → Transcription: model ${cfg.model}, location ${cfg.location})` };
+    const tryOne = async (c) => {
+      const r = await recognize({ sa, token: tok.token, cfg: c, contentB64: silentWavB64(1), fetcher });
+      return { ok: r.ok, status: r.status, text: r.ok ? "" : await r.text() };
+    };
+    const first = await tryOne(cfg);
+    if (first.ok) return { ok: true, models: [cfg.model] };
+    const reason = keyProblem("googlestt", first.status, first.text);
+    if (reason) return { ok: false, reason, detail: first.text.slice(0, 300) };
+    // The key signs in, but this model/location doesn't work for the project. Find combinations that do.
+    const tries = [["chirp_3", "us"], ["chirp_3", "eu"], ["chirp_2", "us"], ["chirp_3", "northamerica-northeast1"], ["chirp_2", "europe-west4"], ["long", "global"]]
+      .filter(([m, l]) => !(m === cfg.model && l === cfg.location));
+    const works = [];
+    for (const [model, location] of tries) {
+      const t = await tryOne({ ...cfg, model, location });
+      if (t.ok) works.push(`${model} in ${location}`);
+      if (works.length >= 3) break;
+    }
+    const why = (() => { try { return JSON.parse(first.text).error.message; } catch { return first.text.slice(0, 200); } })();
+    return { ok: null, detail: `Google said "${why}" (${first.status}) for ${cfg.model} in ${cfg.location}. ` +
+      (works.length ? `These work for this project: ${works.join("; ")}. Set Settings → Transcription → Model and Location to one of them, save, and press Test again.`
+        : "No other model or location worked either, so check in Google Cloud that the Speech-to-Text API is enabled on this project.") };
   } catch (e) {
     return { ok: null, detail: String(e.message || e) };
   }
