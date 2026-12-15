@@ -44,8 +44,10 @@ export async function runTranscription(id) {
         if (resp.ok) { out[n] = wordsFrom(await resp.json(), pieces[n].start); return; }
         const t = await resp.text();
         await checkKeyResponse("googlestt", key, resp.status, t, r.owner);
-        // If the model or region won't take key terms, carry on without them.
-        if (resp.status === 400 && phrases.length && /adaptation|phrase/i.test(t)) { phrases = []; continue; }
+        // If the model or region won't take key terms (400, or 404 from some regions), carry on without them.
+        if (phrases.length && ((resp.status === 400 && /adaptation|phrase/i.test(t)) || resp.status === 404)) { phrases = []; continue; }
+        if (resp.status === 404) throw new Error(`Google Speech-to-Text couldn't find the model "${cfg.model}" in the location "${cfg.location}". ` +
+          `An admin can set Settings → Transcription → Location to "us" (or "eu"), save, and press Test next to the key.`);
         if ((resp.status === 429 || resp.status >= 500) && attempt < 3) { await wait(2000 * (attempt + 1)); continue; }
         if (resp.status === 400) throw new Error(`Google Speech-to-Text rejected the request: ${t.slice(0, 300)}`);
         throw new Error(`Google Speech-to-Text failed (${resp.status}): ${t.slice(0, 300)}`);
