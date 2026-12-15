@@ -26,10 +26,20 @@ export async function loadASR(modelId = "Xenova/whisper-small.en", onProgress) {
     const make = (device) => pipeline("automatic-speech-recognition", modelId, device === "webgpu"
       ? { device, dtype: { encoder_model: "fp32", decoder_model_merged: "fp32" }, progress_callback }
       : { device: "wasm", dtype: "q8", progress_callback });
+    // The GPU path is fast in Chrome and Edge. Firefox's WebGPU can crash the speech engine outright
+    // ("Aborted()"), and a crashed engine can't be reused on that page, so Firefox (and any browser where
+    // the GPU path has crashed before) uses the CPU path.
     let device = "wasm";
-    try { if (navigator.gpu && (await navigator.gpu.requestAdapter())) device = "webgpu"; } catch {}
+    const gpuOk = !/firefox/i.test(navigator.userAgent) && memo("get") !== "wasm";
+    try { if (gpuOk && navigator.gpu && (await navigator.gpu.requestAdapter())) device = "webgpu"; } catch {}
     let pipe;
-    try { pipe = await make(device); } catch (e) { if (device === "wasm") throw e; device = "wasm"; pipe = await make("wasm"); }
+    try { pipe = await make(device); }
+    catch (e) {
+      if (device === "wasm") throw engineError(e);
+      memo("set");
+      if (isAbort(e)) throw new Error("The speech model crashed on this computer's graphics card. Reload the page and press Start again; it will use the processor from now on.");
+      device = "wasm"; pipe = await make("wasm");
+    }
 
     // Some browsers stall on the GPU path. If the first piece takes too long there, switch to the CPU path.
     let first = true;
@@ -43,7 +53,8 @@ export async function loadASR(modelId = "Xenova/whisper-small.en", onProgress) {
       const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("gpu-timeout")), 90_000));
       try { return await Promise.race([run(samples16k), timeout]); }
       catch (e) {
-        if (e.message !== "gpu-timeout") throw e;
+        if (e.message !== "gpu-timeout") { memo("set"); throw isAbort(e) ? new Error("The speech model crashed on this computer's graphics card. Reload the page and press Start again; it will use the processor from now on.") : e; }
+        memo("set");
         device = "wasm";
         pipe = await make("wasm");
         return run(samples16k);
@@ -52,6 +63,18 @@ export async function loadASR(modelId = "Xenova/whisper-small.en", onProgress) {
   })();
   asrPromise.catch(() => { asrPromise = null; });
   return asrPromise;
+}
+
+// Remembers (per browser) that the GPU path failed, so later runs go straight to the CPU path.
+function memo(op) {
+  try { if (op === "set") localStorage.setItem("svs-asr-device", "wasm"); else return localStorage.getItem("svs-asr-device"); } catch {}
+  return null;
+}
+const isAbort = (e) => /abort/i.test(String(e?.message || e));
+function engineError(e) {
+  if (!isAbort(e)) return e;
+  return new Error("The in-browser speech model crashed while loading (often this browser running out of memory). Reload the page and try again; " +
+    "if it happens again, pick a smaller Whisper model in Settings, try Chrome or Edge, or ask an admin to switch transcription to Google Speech-to-Text.");
 }
 
 // ---------- Google Cloud Speech-to-Text (metered, through the site) ----------
