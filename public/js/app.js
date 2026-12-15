@@ -285,11 +285,11 @@ function refreshIfOpen(id) { if (openJobId() === id) jobView(id, true); }
 // A small row of labels; each one's light turns orange while that service is working.
 // The AI lights follow Settings → AI provider: Claude's Haiku/Sonnet/Opus or Gemini's Hydrogen/Neon/Carbon.
 const AI_LIGHTS = { anthropic: ["HAIKU", "SONNET", "OPUS"], gemini: ["HYDROGEN", "NEON", "CARBON"] };
-const lightList = () => [...(AI_LIGHTS[ai.provider] || AI_LIGHTS.anthropic), "GOOGLE STT", "ELEVENLABS"];
+const lightList = () => [...(AI_LIGHTS[ai.provider] || AI_LIGHTS.anthropic), "CHIRP", "ELEVENLABS"];
 const active = new Map(); // light -> number of calls running
 const lightOf = (ev) => {
   const m = String(ev.model || ""), st = ev.stage;
-  if (st === "transcribe") return "GOOGLE STT";
+  if (st === "transcribe") return "CHIRP";
   if (st === "voice" || /elevenlabs/i.test(m)) return "ELEVENLABS";
   const name = modelName(m).toUpperCase();
   return lightList().includes(name) ? name : null;
