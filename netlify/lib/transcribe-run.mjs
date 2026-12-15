@@ -33,7 +33,7 @@ export async function runTranscription(id) {
     }
 
     const pieces = r.pieces?.length === r.parts ? r.pieces : Array.from({ length: r.parts }, (_, n) => ({ start: n * 55, end: (n + 1) * 55 }));
-    let phrases = (r.keyterms || []).slice(0, 500);
+    let phrases = (r.keyterms || []).slice(0, 500); // Chirp 3 allows up to 1,000 phrases per request
     const out = new Array(pieces.length);
 
     const one = async (n) => {

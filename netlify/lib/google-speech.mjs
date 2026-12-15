@@ -48,7 +48,8 @@ export async function recognize({ sa, token, cfg, contentB64, phrases = [], fetc
   const url = `https://${speechHost(loc)}/v2/projects/${encodeURIComponent(sa.project_id)}/locations/${loc}/recognizers/_:recognize`;
   const config = {
     autoDecodingConfig: {}, languageCodes: [cfg.language || "en-US"], model: cfg.model || "chirp_3",
-    features: { enableWordTimeOffsets: true, enableWordConfidence: true, enableAutomaticPunctuation: true },
+    // Chirp 3 rejects enableWordConfidence ("unsupported fields"); it still returns a rough per-word value.
+    features: { enableWordTimeOffsets: true, enableAutomaticPunctuation: true },
     ...(phrases.length ? { adaptation: { phraseSets: [{ inlinePhraseSet: { phrases: phrases.map((value) => ({ value, boost: 10 })) } }] } } : {}),
   };
   return fetcher(url, {
