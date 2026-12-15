@@ -71,6 +71,7 @@ Admins choose under **Settings → Transcription**:
 **Settings → Approval** decides whether an admin must approve a video before it can spend anything:
 
 - **No approval needed** (default).
+- **AI cost estimate (step 0).** When a video is created, a cheap model (Haiku, or Hydrogen when the AI provider is Gemini; set as the "Cost estimate" stage) reads the title, script, tipsheet, notes, narration length and advanced-scene setting, plus what the last dozen finished videos actually cost stage by stage, and returns an estimate, a likely range and up to three reasons. It shows under the video's title and on the approval card, and approvals use it. The call costs a fraction of a cent, is charged to the video as the `estimate` stage, and is kept within a third to four times the formula below; if it fails, takes over 8 seconds or is turned off in Settings, the formula is used.
 - **Approval when the estimate is over $X**: the site estimates each video's cost from the narration length. It starts at about $0.46 plus $0.04 a minute (plus transcription if Chirp is on) and learns from the real Claude cost of every finished video: a straight-line fit of cost against minutes, blended with the starting formula until there are enough videos (weight n/(n+5)). **Usage → Cost estimates** shows the current formula and estimated-versus-actual for recent videos. Each video records the estimate it was given.
 - **Every video needs approval.**
 

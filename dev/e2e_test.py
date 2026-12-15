@@ -47,6 +47,9 @@ with sync_playwright() as p:
     pg.click("text=Upload and start")
     pg.wait_for_selector("text=Checkpoint A", timeout=120000)
     time.sleep(1.5)
+    assert pg.locator("details.estimate >> text=Estimated total").count() == 1, "the AI cost estimate should show under the title"
+    pg.click("details.estimate summary")
+    print("estimate:", pg.inner_text("details.estimate").replace("\n", " | "))
     pg.screenshot(path=f"{shots}/ui_04_checkpointA.png", full_page=True)
     pg.click("text=Approve and plan slides")
     if os.environ.get("MOCK_SLOW"):

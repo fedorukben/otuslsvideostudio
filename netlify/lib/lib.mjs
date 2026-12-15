@@ -143,7 +143,10 @@ export const DEFAULT_SETTINGS = {
   approvalThresholdUsd: 1,
   // Which AI does the text stages: "anthropic" (Claude) or "gemini" (Google Gemini). Admins switch it in Settings.
   aiProvider: "anthropic",
+  // A quick AI estimate of each new video's total cost (Haiku or Hydrogen), used for approvals; the formula is the fallback.
+  aiEstimate: true,
   geminiStageModels: {
+    "estimate": "gemini-4-hydrogen",
     "math-pass": "gemini-4-hydrogen",
     "plan": "gemini-4-carbon",
     "fix": "gemini-4-neon",
@@ -151,6 +154,7 @@ export const DEFAULT_SETTINGS = {
     "frame-check": "gemini-4-hydrogen",
   },
   stageModels: {
+    "estimate": "claude-haiku-5-5",
     "math-pass": "claude-haiku-5-5",
     "plan": "claude-opus-5-5",
     "fix": "claude-sonnet-5-5",

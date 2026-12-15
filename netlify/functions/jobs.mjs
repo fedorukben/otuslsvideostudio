@@ -3,6 +3,7 @@
 import {
   jobsStore, json, bad, badErr, body, requireUser, getSettings, newId, nowIso, monthOf, jobsForMonth, checkSpend, activeKey, estimateVideoCost, costModel, aiProviderOf, stageModelOf,
 } from "../lib/lib.mjs";
+import { aiEstimate } from "../lib/estimate.mjs";
 import { keyBlockResponse, PROVIDER_NAMES } from "../lib/keys.mjs";
 // What the browser needs to know about the AI in use (for labels and indicator lights).
 const aiInfo = (s) => ({ aiProvider: aiProviderOf(s), aiModels: Object.fromEntries(["math-pass", "plan", "fix", "revise", "frame-check"].map((k) => [k, stageModelOf(s, k)])) });
@@ -50,7 +51,16 @@ export default async (req) => {
       if (capMsg) return bad(capMsg, 429);
       const durationSec = Math.max(0, Math.min(4 * 3600, Number(b.durationSec) || 0));
       const model = await costModel();
-      const estimateUsd = estimateVideoCost(s, durationSec, model);
+      const formulaUsd = estimateVideoCost(s, durationSec, model);
+      const jobId = newId();
+      const state = { notes: String(b.notes || "").slice(0, 4000),
+          script: String(b.script || "").slice(0, 60000), tipsheet: String(b.tipsheet || "").slice(0, 60000),
+          advancedMode: s.allowAdvanced === false ? "off" : ["off", "auto", "requested"].includes(b.advancedMode) ? b.advancedMode : "auto",
+          advancedNotes: String(b.advancedNotes || "").slice(0, 3000), enhance: b.enhance !== false };
+      // Step 0: a cheap model estimates this video's total cost from its script, tipsheet and past videos.
+      const draft = { id: jobId, title: String(b.title).slice(0, 120), stream: b.stream, durationSec, state, costUsd: 0, calls: 0 };
+      const aiEst = await aiEstimate(s, user, draft, formulaUsd);
+      const estimateUsd = aiEst ? aiEst.estimateUsd : formulaUsd;
       const needs = s.approvalMode === "always" || (s.approvalMode === "threshold" && estimateUsd > (s.approvalThresholdUsd ?? 1));
       const auto = needs && user.role === "admin"; // admins approve their own videos
       const approval = needs ? {
@@ -58,15 +68,14 @@ export default async (req) => {
         requestedAt: nowIso(), ...(auto ? { decidedBy: user.email, decidedAt: nowIso(), note: "Admin's own video" } : {}),
       } : { required: false, estimateUsd };
       approval.estimateModel = { base: model.base, perMin: model.perMin, n: model.n };
+      approval.formulaUsd = formulaUsd;
+      if (aiEst) approval.ai = aiEst;
       const job = {
-        id: newId(), owner: user.email, ownerName: user.name, title: String(b.title).slice(0, 120), durationSec, approval,
+        id: jobId, owner: user.email, ownerName: user.name, title: String(b.title).slice(0, 120), durationSec, approval,
         eyebrow: String(b.eyebrow || "").slice(0, 60), subtitle: String(b.subtitle || "").slice(0, 160),
         stream: ["cp", "chem", "phys"].includes(b.stream) ? b.stream : "math", status: approval.status === "pending" ? "awaiting-approval" : "new",
         createdAt: nowIso(), updatedAt: nowIso(),
-        costUsd: 0, calls: 0, audioName: String(b.audioName || ""), state: { notes: String(b.notes || "").slice(0, 4000),
-          script: String(b.script || "").slice(0, 60000), tipsheet: String(b.tipsheet || "").slice(0, 60000),
-          advancedMode: s.allowAdvanced === false ? "off" : ["off", "auto", "requested"].includes(b.advancedMode) ? b.advancedMode : "auto",
-          advancedNotes: String(b.advancedNotes || "").slice(0, 3000), enhance: b.enhance !== false },
+        costUsd: draft.costUsd, calls: draft.calls, audioName: String(b.audioName || ""), state,
       };
       await jobsStore().setJSON(job.id, job);
       return json({ job });

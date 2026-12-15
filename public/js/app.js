@@ -236,7 +236,8 @@ function newView() {
       if (!audio || !audio.size) throw new Error("Choose your narration audio file.");
       if (audio.size > 300 * 1024 * 1024) throw new Error("That audio file is very large (over 300 MB).");
       const tipsheet = tip && tip.size ? (await tip.text()).slice(0, 60000) : "";
-      ev.target.querySelector("button").disabled = true;
+      const btn = ev.target.querySelector("button");
+      btn.disabled = true; btn.textContent = "Estimating the cost…";
       const durationSec = await audioDuration(audio);
       const { job } = await api("POST", "/api/jobs", { durationSec,
         title: fd.get("title"), eyebrow: fd.get("eyebrow"), subtitle: fd.get("subtitle"), stream: fd.get("stream"),
@@ -246,7 +247,7 @@ function newView() {
       await putFile(`audio:${job.id}`, audio);
       location.hash = `#/job/${job.id}`;
       if (job.status !== "awaiting-approval") startStage(job, "analyse");
-    } catch (e) { ev.target.querySelector("button").disabled = false; showErr(m, e); }
+    } catch (e) { const btn = ev.target.querySelector("button"); btn.disabled = false; btn.textContent = "Upload and start"; showErr(m, e); }
   };
 }
 
@@ -430,6 +431,7 @@ async function jobView(id, keepScroll) {
   $app.innerHTML = `<div class="eyebrow">${esc(subjectOf(job.stream).name)} · ${esc(job.eyebrow || "")}</div>
     <h1>${esc(job.title)}</h1>
     <p class="muted small">${statusTag(job.status)} &nbsp; Created ${when(job.createdAt)}${showCost ? ` · AI cost so far <b id="jobcost">${money(r ? r.cost : job.costUsd)}</b> (<span id="jobcalls">${r ? r.calls : job.calls || 0}</span> calls)` : ""}${job.approval?.required && job.approval.status === "approved" && job.approval.limitUsd != null ? ` · Approved budget <b>${money(job.approval.limitUsd)}</b>` : ""}</p>
+    ${showCost && job.approval?.estimateUsd != null ? estimateLine(job) : ""}
     <div class="steps">${FLOW.map(([s, l], i) => `<div class="${i < nowIdx || job.status === "done" ? "done" : i === nowIdx ? "now" : ""}">${i + 1}. ${l}</div>`).join("")}</div>
     ${job._error ? `<div class="err"><b>Something went wrong:</b> ${esc(job._error)}</div>` : ""}
     ${(job._warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("")}
@@ -469,13 +471,24 @@ async function jobView(id, keepScroll) {
 }
 const jobCache = new Map();
 
+// The cost estimate made when the video was created (AI, or the formula if the AI step was off or failed).
+function estimateLine(job) {
+  const a = job.approval, ai = a.ai;
+  const range = ai?.lowUsd && ai?.highUsd ? ` (likely ${money(ai.lowUsd)}–${money(ai.highUsd)})` : "";
+  const how = ai ? `estimated by ${esc(modelName(ai.model))} from your script and tipsheet${ai.basedOn ? ` and ${ai.basedOn} past video${ai.basedOn > 1 ? "s" : ""}` : ""}`
+    : "estimated from the narration length";
+  return `<details class="estimate small"><summary>Estimated total <b>${money(a.estimateUsd)}</b>${range}</summary>
+    <div class="muted">${how}.${ai?.reasons?.length ? `<ul>${ai.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}</div></details>`;
+}
+
 // ----- waiting for approval -----
 let approvalPoll = null;
 function awaitingView(job, st) {
   const a = job.approval || {};
   st.innerHTML = `<div class="card"><div class="eyebrow">Waiting for approval</div>
     <div class="runhead">${loader}<h3>An admin needs to approve this video before it starts</h3></div>
-    <p>Estimated cost: <b>${money(a.estimateUsd)}</b>${job.durationSec ? ` for ${Math.round(job.durationSec / 60 * 10) / 10} minutes of narration` : ""}.
+    <p>Estimated cost: <b>${money(a.estimateUsd)}</b>${a.ai?.lowUsd && a.ai?.highUsd ? ` (likely ${money(a.ai.lowUsd)}–${money(a.ai.highUsd)})` : ""}${job.durationSec ? ` for ${Math.round(job.durationSec / 60 * 10) / 10} minutes of narration` : ""}.
+    ${a.ai?.reasons?.length ? `<span class="muted">${a.ai.reasons.map(esc).join(" · ")}</span>` : ""}
     Nothing is charged until it's approved. Your audio is saved in this browser, so you can close this page and come back.</p>
     <p class="muted small">Requested ${when(a.requestedAt)}. This page checks for a decision every 20 seconds.</p>
     <div class="actions"><button class="secondary" id="recheck">Check now</button></div></div>`;
@@ -876,7 +889,7 @@ async function keysView() {
 async function settingsView() {
   $app.innerHTML = `<div class="eyebrow">Admin</div><h1>Settings</h1><div id="s">${loading("Loading settings")}</div>`;
   const { settings: s } = await api("GET", "/api/admin/settings");
-  const stages = [["math-pass", "Math pass (spoken math → LaTeX)"], ["plan", "Slide planning"], ["fix", "Automatic spec fixes"],
+  const stages = [["estimate", "Cost estimate (at the start)"], ["math-pass", "Math pass (spoken math → LaTeX)"], ["plan", "Slide planning"], ["fix", "Automatic spec fixes"],
     ["revise", "Applying review comments"], ["frame-check", "Final frame check"]];
   document.getElementById("s").outerHTML = `<form id="f">
     <div class="card"><h3>Spending</h3><div class="grid g3">
@@ -886,6 +899,8 @@ async function settingsView() {
     </div>
     <label class="switch"><input type="checkbox" name="allowAdvanced" ${s.allowAdvanced !== false ? "checked" : ""}>
       <span>Allow advanced animated scenes <span class="muted">(the AI writes animation code for scenes a diagram can't show; it runs sandboxed in the browser and costs a little more per video)</span></span></label>
+    <label class="switch"><input type="checkbox" name="aiEstimate" ${s.aiEstimate !== false ? "checked" : ""}>
+      <span>Estimate each video's cost with AI at the start <span class="muted">(a quick Haiku or Hydrogen call, a fraction of a cent, reads the script and tipsheet and compares with past videos; approvals use it; if it fails, the formula is used)</span></span></label>
     <label class="switch"><input type="checkbox" name="showCost" ${s.showCost !== false ? "checked" : ""}>
       <span>Show costs while making videos <span class="muted">(a live $ total as each AI step finishes, plus the cost on each video. Admins always see costs on the Usage page.)</span></span></label><p class="small muted">When a cap is reached, new AI calls are blocked until next month or until you raise it. A call already running finishes.</p></div>
     <div class="card"><h3>Approval</h3>
@@ -984,7 +999,7 @@ async function settingsView() {
         defaultUserMonthlyVideoLimit: f.defaultUserMonthlyVideoLimit, asrModel: f.asrModel, stageModels: {}, prices: JSON.parse(f.prices),
         showCost: f.showCost === "on", asrProvider: f.asrProvider, speechPrices: JSON.parse(f.speechPrices),
         googleSpeech: { model: f.gsModel, location: f.gsLocation, language: f.gsLanguage },
-        approvalMode: f.approvalMode, approvalThresholdUsd: f.approvalThresholdUsd, allowAdvanced: f.allowAdvanced === "on",
+        approvalMode: f.approvalMode, approvalThresholdUsd: f.approvalThresholdUsd, allowAdvanced: f.allowAdvanced === "on", aiEstimate: f.aiEstimate === "on",
         allowVoice: f.allowVoice === "on", elevenlabsModel: f.elevenlabsModel, voicePrices: JSON.parse(f.voicePrices) };
       for (const [k] of stages) body.stageModels[k] = f[`stage:${k}`];
       body.aiProvider = f.aiProvider;

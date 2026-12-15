@@ -97,6 +97,9 @@ async function callGemini(r, key, fetcher) {
   return { text, usage, stopReason: finish === "MAX_TOKENS" ? "max_tokens" : "end_turn" };
 }
 
+// One AI call without the request queue (used for the quick cost estimate).
+export const callAI = (provider, r, key, fetcher) => (provider === "gemini" ? callGemini(r, key, fetcher) : callClaude(r, key, fetcher));
+
 export async function runRequest(id) {
   const rs = reqStore();
   const r = await rs.get(id, { type: "json" });

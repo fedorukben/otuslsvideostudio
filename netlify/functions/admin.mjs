@@ -182,6 +182,7 @@ export default async (req) => {
         }
         if (typeof b.showCost === "boolean") s.showCost = b.showCost;
         if (typeof b.allowAdvanced === "boolean") s.allowAdvanced = b.allowAdvanced;
+        if (typeof b.aiEstimate === "boolean") s.aiEstimate = b.aiEstimate;
         if (typeof b.allowVoice === "boolean") s.allowVoice = b.allowVoice;
         if (typeof b.elevenlabsModel === "string" && /^[a-z0-9_.-]{3,60}$/.test(b.elevenlabsModel)) s.elevenlabsModel = b.elevenlabsModel;
         if (b.voicePrices && typeof b.voicePrices === "object") {

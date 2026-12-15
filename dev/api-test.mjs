@@ -29,6 +29,8 @@ await call("POST", "/api/admin/keys", { label: "TLC key", key: "sk-ant-test-abcd
 let k = await call("GET", "/api/admin/keys");
 ok(k.keys.length === 1 && k.keys[0].active && !k.keys[0].enc && k.keys[0].last4 === "1234", "key stored encrypted, only last 4 shown");
 
+// The AI cost estimate is tested on its own near the end; keep it out of the spending checks here.
+await call("PUT", "/api/admin/settings", { aiEstimate: false });
 await call("POST", "/api/admin/users", { email: "peer@x.ca", name: "Peer", password: "temporary-pw-1", monthlyLimitUsd: 0.0001, monthlyVideoLimit: 2 });
 const adminCookie = cookie;
 
@@ -287,5 +289,23 @@ for (let i = 0; i < 100; i++) { ftr = await call("GET", "/api/transcribe/result?
 ok(ftr.status === "done" && ftr.location === "us-central1" && /couldn't find/.test(ftr.note || ""), "transcription falls back to a model/location that works: " + (ftr.error || ftr.note));
 
 await call("PUT", "/api/admin/settings", { asrProvider: "browser" });
+
+// ---- AI cost estimate at the start of a video ----
+await call("PUT", "/api/admin/settings", { aiEstimate: true, aiProvider: "anthropic", asrProvider: "browser", approvalMode: "threshold", approvalThresholdUsd: 0.7 });
+const { job: ej } = await call("POST", "/api/jobs", { title: "Tree Traversals", stream: "cp", durationSec: 210,
+  script: "Today we walk around a binary tree three ways: pre-order, in-order and post-order.", tipsheet: "Traversals tipsheet" });
+ok(ej.approval.ai && ej.approval.ai.estimateUsd === 0.74 && ej.approval.ai.lowUsd === 0.55 && ej.approval.ai.reasons.length === 2, "AI estimate stored with range and reasons");
+ok(ej.approval.estimateUsd === 0.74 && ej.approval.formulaUsd > 0 && ej.approval.ai.model === "claude-haiku-5-5", "approval uses the AI estimate (Haiku)");
+ok(ej.status === "new" && ej.approval.required, "over the threshold needs approval (admin's own video is auto-approved)");
+ok(ej.costUsd > 0 && ej.calls === 1, `the estimate's own cost is charged to the video ($${ej.costUsd.toFixed(5)})`);
+const eu = await call("GET", "/api/admin/usage");
+ok(JSON.stringify(eu).includes('"estimate"'), "estimate stage shows in usage");
+await call("PUT", "/api/admin/settings", { aiProvider: "gemini" });
+const { job: gej } = await call("POST", "/api/jobs", { title: "Tree Traversals (Gemini)", stream: "cp", durationSec: 210, script: "Pre-order, in-order, post-order." });
+ok(gej.approval.ai?.model === "gemini-4-hydrogen" && gej.approval.ai.estimateUsd === 0.74, "with Gemini, Hydrogen makes the estimate");
+await call("PUT", "/api/admin/settings", { aiProvider: "anthropic" });
+await call("PUT", "/api/admin/settings", { aiEstimate: false, approvalMode: "none" });
+const { job: fj } = await call("POST", "/api/jobs", { title: "No AI estimate", durationSec: 120 });
+ok(!fj.approval.ai && fj.approval.estimateUsd === fj.approval.formulaUsd && fj.calls === 0, "with the setting off, the formula is used and nothing is charged");
 
 console.log("\nALL API TESTS PASSED");

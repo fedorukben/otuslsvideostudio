@@ -25,6 +25,7 @@ function replyFor(body) {
     return JSON.stringify({ chunks: chunks.map((c) => ({ id: c.id, latex: c.text, flags: flagsFor(c.text) })) });
   }
   if (tag === "frame-check") return JSON.stringify({ frames: [] });
+  if (tag === "estimate") return JSON.stringify({ estimateUsd: 0.74, lowUsd: 0.55, highUsd: 1.05, reasons: ["Several recurrence diagrams to plan", "About 1 minute of narration"] });
   return "Hello from the mock Claude API.";
 }
 
