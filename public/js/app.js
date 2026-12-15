@@ -268,9 +268,11 @@ function startStage(job, stage, extra) {
   };
   go().then(() => { running.delete(job.id); if (r.warnings.length) job._warnings = r.warnings; refreshIfOpen(job.id); })
     .catch(async (e) => {
-      console.error(e);
+      console.error(`[${stage}] failed while: ${r.step}`, e?.name, e);
       running.delete(job.id);
-      job._error = e.message || String(e);
+      // Say which step failed, so an error like "The operation was aborted" can be traced.
+      const msg = e.message || String(e);
+      job._error = r.step && r.step !== "Starting" && !msg.includes(r.step) ? `${msg} (while: ${r.step})` : msg;
       job._warnings = r.warnings;
       if (e.code === "key_invalid") keyAlert(e);
       const back = { analyse: "new", plan: "review-transcript", revise: "review-slides", render: "review-slides" }[stage];

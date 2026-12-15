@@ -7,11 +7,33 @@ import { frameDb } from "./audio.js";
 let asrPromise = null;
 let asrModel = null;
 
+// A download cut off part-way, or a damaged copy in the browser's cache, makes Firefox stop with
+// "The operation was aborted". In that case clear the saved model and download it once more.
+const isCancelled = (e) => e?.name === "AbortError" || e?.name === "NetworkError" || /operation was aborted|NetworkError|Failed to fetch/i.test(String(e?.message || e));
 export async function loadASR(modelId = "Xenova/whisper-small.en", onProgress) {
   if (window.__SVS_MOCK_ASR) return window.__SVS_MOCK_ASR; // test hook
   if (asrPromise && asrModel === modelId) return asrPromise;
   asrModel = modelId;
   asrPromise = (async () => {
+    try { return await loadOnce(modelId, onProgress); }
+    catch (e) {
+      if (!isCancelled(e)) throw e;
+      console.warn("Speech model load was cut off; clearing the saved copy and downloading again", e);
+      try { await caches.delete("transformers-cache"); } catch {}
+      try { return await loadOnce(modelId, onProgress); }
+      catch (e2) {
+        if (!isCancelled(e2)) throw e2;
+        throw new Error("The speech model couldn't be downloaded (the download kept getting cut off). Check the internet connection, " +
+          "turn off private browsing if it's on, and try again; or ask an admin to switch transcription to Google Speech-to-Text.");
+      }
+    }
+  })();
+  asrPromise.catch(() => { asrPromise = null; });
+  return asrPromise;
+}
+
+async function loadOnce(modelId, onProgress) {
+  {
     const { pipeline, env } = await import("/vendor/transformers/transformers.min.js");
     env.allowLocalModels = false;
     env.backends.onnx.wasm.wasmPaths = "/vendor/transformers/";
@@ -60,9 +82,7 @@ export async function loadASR(modelId = "Xenova/whisper-small.en", onProgress) {
         return run(samples16k);
       }
     };
-  })();
-  asrPromise.catch(() => { asrPromise = null; });
-  return asrPromise;
+  }
 }
 
 // Remembers (per browser) that the GPU path failed, so later runs go straight to the CPU path.
